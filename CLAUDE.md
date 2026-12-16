@@ -11,6 +11,10 @@ order and which parts exist.
   and registers one (`src/hok/fetch.py`). Files go through `uv run hok inbox`
   (from `data/inbox/<kind>/`) or `uv run hok add`. Each lands in
   `data/videos/<id>/` with `meta.json`.
+- `uv run hok hud <id>` finds the HUD of a video, reads the ten heroes off the
+  loading screen and the clock, score, K/D/A and gold twice a second, and
+  writes `timeline.json` and `hud.json` beside the video. Game time anywhere
+  else comes from `hok.hud.read.game_time`, never from video time.
 - `src/hok/schema/` holds the contracts. `GameState` is what perception produces
   and what the knowledge pipeline and coach consume. Change it deliberately and
   bump `SCHEMA_VERSION`.
@@ -27,6 +31,14 @@ order and which parts exist.
   output looks right on one video.
 - Look at real frames before designing a reader (`preview/` and `keyframes/`
   under each video).
+- Hand-checked frames (`data/golden/`) are for scoring only. Training data is
+  synthetic, or real frames labelled by a rule of the game (`hud/digits_real.py`),
+  and leaves out frames within a second of a golden one.
+- A model trained on synthetic pictures is chosen by its score on real checked
+  frames, not by its score on synthetic validation pictures: the two disagreed
+  for the digit reader.
+- Frame times come from `hok.frames` (`fps=...:round=up`); a plain ffmpeg `fps=`
+  filter labels frames half a step early.
 
 ## Boundaries
 
@@ -39,3 +51,6 @@ order and which parts exist.
 ## Environment
 
 macOS on Apple Silicon (use MPS for PyTorch). Run everything through `uv run`.
+`uv run pytest -q` and `uv run ruff check src tests` before committing. The
+repository is public: no videos, images, weights or `kb/player.yaml` in it
+(`.gitignore` covers them; check `git status` before each commit).

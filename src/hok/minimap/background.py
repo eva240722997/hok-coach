@@ -18,7 +18,7 @@ import numpy as np
 
 from .. import library
 from ..paths import ASSETS
-from .frames import Box, read_crops
+from ..frames import Box, read_crops
 
 BG_DIR = ASSETS / "minimap" / "backgrounds"
 

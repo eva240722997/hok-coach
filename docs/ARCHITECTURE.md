@@ -216,18 +216,76 @@ each item is read and in what order the readers get built, is in
 [CAPTURE_PLAN.md](CAPTURE_PLAN.md) (in Chinese; from one global-client game
 watched second by second, 2026-12-16).
 
-**Clock (first reader to build).** Four digits in a fixed font. Per-frame
-reading, then a fit of video time to game time as straight-line pieces. Inside a
-piece the clock is known to the second; breaks between pieces are cuts, pauses,
-fast-forwards or a new match. That fit is `timeline.json`, and every other
-observation is keyed to game time through it.
+**Clock (built, `hok.hud`).** Four digits. Per-frame reading (twice a second),
+then a fit of video time to game time as straight-line pieces. The clock shows
+whole seconds, so within a piece every `video time - clock` lies in one
+one-second band; the match start is the band's edge, known to a quarter of a
+second at two samples a second. Breaks between pieces are cuts, fast-forwards
+or a new match (the clock starts over). A picture that stands still while the
+video runs on (a coach stopping to explain) is a piece of its own kind,
+`frozen`. That fit is `timeline.json`, and every other observation is keyed to
+game time through it (`hok.hud.read.game_time`).
 
-**Other HUD numbers and bars.** Score, K/D/A, gold, cooldowns, target HP,
-teammate bars. Same digit classifier, same smoothing.
+**Finding the fields (built, `hok.hud.layout`).** Every video places the HUD
+differently (letterboxed or not, default or customised layout), so the fields
+are found per video: on-device text recognition on some thirty sampled frames
+finds the clock as the `MM:SS` text that recurs at one place near the top; the
+score is the line with "vs" under it; the K/D/A row sits beside the score at
+fixed ratios of the clock's width; the gold is the bare number that recurs at
+one place, grows slowly and drops a few times a game.
 
-**Roster.** Read the ten heroes from the loading screen when the video has one
-(the sample teaching video does: two rows of five hero cards, one team per row,
-with player names). Otherwise
+**The digit reader (built, `hok.hud.digits`).** Text recognition reads the clock
+and the gold but fails on the score and the K/D/A, which sit between icons
+(right in about four and two of eleven trial frames). So the numbers are read
+by a detector of the ten digits, given one enlarged strip of the frame per
+field; icons, "vs", colons and separators are background to it. It is trained
+in two steps. Step one is synthetic rows in some seventy typefaces on real
+game backgrounds. That alone is not enough: such a model reads real frames only
+just above its threshold, and which training epoch is kept changes the result
+on real frames while the synthetic validation score stays flat (section 8).
+Step two adds real rows from the library's videos that no person labels: a row
+is kept only when the reading agrees with a value the game's rules give. The
+clock must equal video time minus match start; kills, deaths and assists never
+go down, so over a match the longest never-decreasing series of readings is the
+truth and everything out of order is a misread; gold must lie between its
+neighbours in a stretch of steady income. Everything that cannot be vouched for
+is blurred out of the training picture.
+
+**Cleaning (built, `hok.hud.read`).** The same rules clean the per-frame
+readings: score and K/D/A are forced to never go down (which also yields the
+list of kills, deaths and assists with their times), and a gold reading is
+dropped when it is one digit off from the values around it. Gold really does
+jump and fall within a second (a kill, then a purchase), so nothing else is
+smoothed.
+
+**Countdowns (started, `hok.hud.timers`).** Cooldown buttons and respawn
+seconds sit where the player's layout puts them, so they are found by what they
+do instead of where they are: a countdown is a number at a fixed place whose
+readings all share one `video time + value`, the moment it reaches zero. A
+once-a-second text sweep of the whole frame (`hok.hud.screen_text`, kept beside
+the video for the pop-up text readers to come) is searched for such places, and
+each is named by what its countdowns line up with. The player's own respawn
+starts when the K/D/A's deaths go up and at no other time. A teammate's respawn
+starts when the enemy's kill count goes up, several times more often than
+chance (skills are used in fights too, so a cooldown follows kills at about the
+chance rate). A cooldown starts again and again from about the same value; the
+word printed under the button names it where the layout prints one, and Smite
+is the button with its damage printed under it. The values are still text
+recognition's, which misses numbers under a button's slash; reading the found
+places with the digit reader is next. Not found this way: the red respawn
+seconds of dead enemies (too small for the text recogniser) and a skill whose
+cooldown is too short to be seen three times.
+
+**Other HUD numbers and bars (not built).** Target HP, teammate bars, levels.
+
+**Roster (built for videos with a loading screen, `hok.hud.roster`).** The
+loading screen shows two rows of five hero cards and each card names its hero
+in text, so the ten heroes are read with text recognition from an enlarged crop
+of each card and matched to the English names in `kb/heroes.csv`. The cards are
+found from their loading percentages, the player's own card by its gold name
+plate, and that card's row is the player's team. Read correctly on the two
+global-client videos that have one; mainland loading screens (Chinese names)
+are not handled yet. Without a loading screen, the plan is to
 collect avatars from the minimap, teammate strip and kill banners over the first
 minutes and match them against the official avatar set. The minimap draws the
 hero's default avatar whatever skin is worn (seen for two skinned heroes in the
@@ -541,6 +599,72 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
   reads this one as 铠 at 0.62. Reading a crop both ways and keeping the
   surer answer is not the fix: about 1% of ordinary avatars give a confident
   wrong name when mirrored.
+- **Measured so far: HUD numbers** (2026-12-16, `uv run python -m hok.hud.score`).
+  Golden set: 96 frames, 32 spread evenly over each of the three library videos
+  (two global-client games with different HUD layouts, one mainland teaching
+  video). 362 field views show a value (clock 91, score 90, K/D/A 90, gold 91);
+  22 show none (loading screens, one row covered by a panel).
+
+  | Digit reader | Clock | Score | K/D/A | Gold | Wrong | Made up |
+  |---|---|---|---|---|---|---|
+  | v1, synthetic rows only: the epoch its synthetic validation picked | 90 / 91 | 85 / 90 | 62 / 90 | 89 / 91 | 1 | 1 |
+  | v1, same run, last epoch | 90 / 91 | 84 / 90 | 46 / 90 | 89 / 91 | 2 | 1 |
+  | v1, same run, a checkpoint from about epoch 11 of 40 | 91 / 91 | 89 / 90 | 90 / 90 | 90 / 91 | 2 | 1 |
+  | v2 with the video under test left out of training (three models) | 91 / 91 | 90 / 90 | 90 / 90 | 90 / 91 | 1 | 1 |
+  | v2 with all three videos in training (in use) | 91 / 91 | 89 / 90 | 90 / 90 | 90 / 91 | 2 | 1 |
+
+  What is not right is missed (no reading), except the last two columns:
+  a wrong value, or a value where the frame shows none. Reading the rows: the
+  synthetic-only reader got worse on real frames the longer it trained, while
+  its synthetic validation score kept rising (mAP50-95 0.81 at epoch 11, 0.85
+  at the end); it did not misread, it lost confidence in the game's own
+  typeface and dropped under its threshold. Real rows labelled by the game's
+  rules fix that. The fourth row is the fair one for a new video: 361 of 362
+  right. The mistakes that remain, in every version: a score read off a row
+  whose lower half a panel covers (11 vs 13 read as 11 vs 1 or 11 vs 12); a
+  gold number read during its glow animation (79 as 75); and for v2 in use a
+  hero's level badge that drifted beside the score (0 vs 0 read as 0 vs 4). The
+  cleaning step removes the two score mistakes, since kills cannot go down.
+  Labels: every frame was compared with its picture by Claude, not yet by the
+  user; they started from a model's reading, three of them were corrected.
+
+  Whole videos, checked against what the game itself shows
+  (`uv run hok hud <id>`, two frames a second):
+
+  | Video | Timeline | Final score and K/D/A | Steps found |
+  |---|---|---|---|
+  | `pov_8a399c62` | one match, starts at video 45.25 ± 0.25 s, clock reaches 15:20 as on the end screen; 99.9% of 1,801 clock readings on the fitted line | 23 vs 23 and 4/5/5, as on the end screen | 14 K/D/A steps (4 + 5 + 5); 45 score steps for 46 kills (two fell in one half-second) |
+  | `pov_54251709` | one match, starts at 23.25 ± 0.25 s, clock reaches 14:45 | 36 vs 12, as on the end screen; 20/1/2 | 23 K/D/A steps (20 + 1 + 2); 47 score steps for 48 kills |
+  | `teach_35247930` | one match in four running stretches; the picture stands still twice (27 s at 2:15, 19 s at 9:20) and jumps 3 s once | 21 vs 8 and 8/2/9 when the video ends at 11:34 | 19 K/D/A steps (8 + 2 + 9); 29 score steps (21 + 8) |
+
+  In a match the clock is read in 97.8 to 99.7% of frames, the other three
+  fields in 96.5 to 99.7%. A frame without a reading keeps the value of its
+  neighbours; the ones looked at were HUDs covered by a panel or dimmed, but
+  they were not all looked at. The client in `pov_54251709` is set to
+  Indonesian (its end screen says MENANG) and prints 1.558 for 1,558; a
+  separator is background to the digit reader, so nothing changes for it, but
+  the fixed sentences of step 3 will need one list per language.
+
+- **Measured so far: loading-screen roster.** Both global-client videos with a
+  loading screen: ten heroes each, the player's own hero and the team split.
+  They agree with the names on the scoreboards and with the minimap: given this
+  roster the minimap reader puts the player's ring on the same hero in every
+  frame that has one. Two videos is not a score. The mainland loading screen (the teaching video)
+  is laid out differently and is not read yet.
+
+- **Measured so far: countdowns** (2026-12-16, `uv run python -m hok.hud.timers --score`).
+  Own respawn: in `pov_8a399c62` all five deaths are followed by the countdown
+  found, giving 14, 21, 23.5, 30.5 and 40 s against 14, 21, 23, 30 and 40 s
+  noted while watching (a death is timed to half a second); in `pov_54251709`
+  the one death gives 39 s, the number the screen shows at that moment.
+  Cooldown buttons of `pov_8a399c62`: four found and named (Slow, Smite,
+  Damage, Recovery), the fifth (skill 1, a few seconds of cooldown) not found.
+  On 96 hand-checked button views (24 random moments), 92 are right, 4 missed,
+  none wrong or made up; the four misses are numbers under the slash drawn
+  across a button. `pov_54251709` has another button layout: six cooldown
+  buttons found, not checked. Teammates' respawn slots found: four and two;
+  not checked.
+
 - **Rule violations as a free metric**: clock going backwards, kills
   decreasing, impossible jumps, banner and score disagreeing. Counted on every
   video with no labels needed; a rise means something broke.
@@ -570,10 +694,10 @@ no such problem, and practice or custom matches are the place to try live mode.
 | Step | What | Done when |
 |---|---|---|
 | 0 | Library, contracts, ingest | Built: videos go in, audio and previews come out |
-| 1 | Segment + register + clock | Every provided video has a correct `timeline.json` |
+| 1 | Segment + register + clock | Every provided video has a correct `timeline.json`. Built for player-view videos: the three in the library have one (section 8) |
 | 2 | Teaching distillation | First playbook for your role from your teaching videos |
 | 3 | Minimap | Ten hero tracks, towers, camps, objectives per game. Started first at the user's request. Built: finding the minimap in a video, hero detection, team and identity, scored on checked real frames (section 8). Not built: tracking through stacks, towers, camps, objectives, broadcast layouts |
-| 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log |
+| 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player. The order within this step follows [CAPTURE_PLAN.md](CAPTURE_PLAN.md) section 6 |
 | 5 | Main view + fusion | Health, levels, hidden-enemy belief, lane state: full GameState |
 | 6 | Pro cases + review mode | Review report on one of your own games |
 | 7 | Live | Spoken calls in a practice match |
@@ -589,7 +713,7 @@ videos, and it only needs the clock from step 1 to pin advice to game time.
 | Decode | ffmpeg (hardware decode on Apple Silicon) | |
 | Detection | Ultralytics YOLO on MPS | Already used in `../vision` |
 | Digits, icons, scene labels | Small PyTorch classifiers | |
-| Text on screen | To benchmark: Apple Vision, PaddleOCR | Chinese accuracy on game fonts decides |
+| Text on screen | Apple Vision (`hok.ocr`), on-device | Used to find fields and read hero names; good on plain words and large numbers, poor on small digits between icons. Chinese on game fonts not benchmarked yet |
 | Speech | FunASR Paraformer-zh with a hotword list first; Qwen3-ASR on MLX with a context prompt as second pass | To be benchmarked on real coach audio; section 12 |
 | Storage | JSON lines, Parquet, DuckDB for queries | |
 | Contracts | Pydantic | `src/hok/schema` |
@@ -699,7 +823,7 @@ Sources: [TiG](https://arxiv.org/abs/2508.21365) ·
   two boxes on one avatar.
 - Frame times: until 2026-12-16 the frame sampler labelled every frame half a
   sampling step too early (15 s at one frame per 30 s). Fixed in
-  `minimap/frames.py` and `prep.py`; the stored times of the `teach_35247930`
+  `frames.py` and `prep.py`; the stored times of the `teach_35247930`
   golden set were corrected and checked against the video. Those of `clip_pov`
   could not be checked (its clip is not in the library). Scores are unaffected:
   they are computed on the stored images.

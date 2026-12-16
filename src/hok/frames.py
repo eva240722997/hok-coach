@@ -1,4 +1,4 @@
-"""Read a cropped region of a video at a fixed rate, as numpy frames."""
+"""Read frames, or one cropped region, of a video at a fixed rate, as numpy arrays."""
 
 from __future__ import annotations
 
@@ -34,5 +34,26 @@ def read_crops(src: Path, box: Box, fps: float, start_s: float = 0, end_s: float
             yield start_s + i / fps, np.frombuffer(buf, np.uint8).reshape(h, w, 3).copy()
             i += 1
     finally:
+        proc.kill()  # the caller may stop early; without this ffmpeg complains about the closed pipe
         proc.stdout.close()
         proc.wait()
+
+
+def read_frames(src: Path, fps: float, start_s: float = 0, end_s: float | None = None) -> Iterator[tuple[float, np.ndarray]]:
+    """Yield (video_time_s, whole BGR frame) at `fps` frames per second."""
+    from . import library  # here, not at the top: library is heavier than this module's other users need
+
+    info = library.probe(src)
+    yield from read_crops(src, (0, 0, info.width, info.height), fps, start_s, end_s)
+
+
+def frame_at(src: Path, t: float) -> np.ndarray:
+    """The whole BGR frame at `t` seconds."""
+    from . import library
+
+    info = library.probe(src)
+    cmd = ["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(src), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+    raw = subprocess.run(cmd, capture_output=True, check=True).stdout
+    if len(raw) < info.width * info.height * 3:
+        raise ValueError(f"no frame at {t} s in {src}")
+    return np.frombuffer(raw, np.uint8).reshape(info.height, info.width, 3).copy()

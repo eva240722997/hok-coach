@@ -21,7 +21,7 @@ import numpy as np
 
 from .. import library
 from .background import BG_DIR
-from .frames import Box
+from ..frames import Box
 
 COARSE_H = 360  # frames are searched at this height first
 MIN_SCORE = 0.45  # correlation above which a frame counts as showing the minimap

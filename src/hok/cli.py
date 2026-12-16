@@ -143,6 +143,37 @@ def cmd_assets(args) -> int:
     return 0
 
 
+def cmd_hud(args) -> int:
+    """Find the HUD, read the ten heroes off the loading screen, read the numbers, fit the timeline."""
+    from .hud import layout, read, roster  # here, not at the top: these load the models and the text recogniser
+
+    for meta in _resolve(args.ids, args.all):
+        lay = layout.layout_for(meta.id, redo=args.redo)
+        print(f"{meta.id}: HUD found (clock in {lay.frames_in_game}/{lay.frames_checked} sampled frames{'' if lay.gold else ', gold not found'})")
+        r = roster.roster_for(meta.id, redo=args.redo)
+        if r:
+            print(f"  heroes: {' '.join(h or '?' for h in r['ally'])} (me: {r['me'] or '?'}) vs {' '.join(h or '?' for h in r['enemy'])}")
+        else:
+            print("  heroes: no loading screen in this video")
+        res = read.run(meta.id, args.fps)
+        for m in res["timeline"]["matches"]:
+            print(f"  match {m['match']}: starts at video {_fmt_duration(m['game_start_video_s'])}, clock reaches {_fmt_duration(m['last_clock_s'])}, {len(m['segments'])} stretch(es)" + (f", picture frozen for {m['frozen_s']:.0f} s" if m["frozen_s"] else ""))
+        print("  read rate in game:", res["read_rate_in_game"])
+        if args.no_timers:
+            continue
+        from .hud import timers  # sweeps the whole video with text recognition: a few minutes
+
+        t = timers.run(meta.id, tuple(args.lang))
+        own = t["own_respawn"]
+        kinds = {}
+        for z in t["zones"]:
+            kinds[z["kind"]] = kinds.get(z["kind"], 0) + 1
+        print("  countdown places:", ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())) or "none")
+        if own:
+            print("  own respawns:", ", ".join(f"{r['seconds']:.0f} s at video {_fmt_duration(r['death_t'])}" for r in own["respawns"]))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="hok", description="Honor of Kings coach: video library and pipeline")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -184,6 +215,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--all", action="store_true")
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=cmd_prep)
+
+    p = sub.add_parser("hud", help="read a video's clock, score, K/D/A, gold and the ten heroes; fit game time to video time")
+    p.add_argument("ids", nargs="*")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--fps", type=float, default=2.0, help="frames read per second of video (default 2)")
+    p.add_argument("--redo", action="store_true", help="find the HUD and the heroes again")
+    p.add_argument("--no-timers", action="store_true", help="skip the countdown search (it reads the whole video's text)")
+    p.add_argument("--lang", nargs="+", default=["en-US"], help="text recognition languages; zh-Hans en-US for the mainland client")
+    p.set_defaults(fn=cmd_hud)
 
     p = sub.add_parser("tag", help="record what a video is about")
     p.add_argument("id")

@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw, ImageFont
 from .. import library
 from ..paths import DATA
 from .background import BG_DIR
-from .frames import Box, read_crops
+from ..frames import Box, read_crops
 from .locate import box_for
 from .identify import WEIGHTS as ID_WEIGHTS
 from .reader import DET_WEIGHTS, Avatar, MinimapReader, Roster
@@ -249,6 +249,7 @@ def main() -> None:
     ap.add_argument("--ally", nargs="*", help="the player's teammates")
     ap.add_argument("--enemy", nargs="*", help="the enemy team")
     ap.add_argument("--me", help="the player's own hero")
+    ap.add_argument("--no-roster", action="store_true", help="do not take the heroes from the video's loading screen")
     ap.add_argument("--det", type=Path, default=DET_WEIGHTS, help="detector weights")
     ap.add_argument("--id", type=Path, default=ID_WEIGHTS, help="identity weights")
     ap.add_argument("--tag", default="", help="suffix for pred.json and the sheets folder")
@@ -257,6 +258,13 @@ def main() -> None:
     allowed: Roster = args.allowed
     if args.ally and args.enemy and args.me:
         allowed = {"ally": args.ally, "enemy": args.enemy, "self": [args.me]}
+    elif not allowed and not args.no_roster:
+        from ..hud.roster import roster_for  # the loading screen names the ten heroes
+
+        r = roster_for(args.video_id)
+        if r and r["me"] and all(r["ally"]) and all(r["enemy"]):
+            allowed = {"ally": [h for h in r["ally"] if h != r["me"]], "enemy": r["enemy"], "self": [r["me"]]}
+            print("heroes from the loading screen:", " ".join(r["ally"]), "|", " ".join(r["enemy"]), "| me:", r["me"])
     prelabel(args.video_id, box, args.every, allowed, args.det, args.id, args.tag)
 
 

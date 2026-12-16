@@ -88,12 +88,69 @@ was verified. Extra pictures for a hero (a second face, a redrawn icon) go in
 `data/assets/minimap/variants/<hero id>_<anything>.jpg` and train into the same
 class. Checked real frames and their labels live in `data/golden/minimap/<id>/`.
 
+## Clock, score, K/D/A, gold and the ten heroes
+
+One command per video finds the HUD, reads the ten heroes off the loading
+screen, reads the four always-on numbers twice a second and fits game time to
+video time, then looks for countdowns:
+
+```sh
+uv run hok hud <id>            # or --all; --no-timers skips the countdown search; --lang zh-Hans en-US for the mainland client
+```
+
+It writes, next to the video: `timeline.json` (which stretch of video is which
+stretch of game time; cuts, a second match and a frozen picture each start a
+new stretch), `hud.json` (every reading, the cleaned series, and each step of
+the score and of the player's K/D/A with its time), `screen_text.json` (all
+text on screen once a second) and `timers.json` (the player's respawns, and
+every place on screen that counts down: cooldown buttons, teammates' respawn
+slots). The roster goes into `meta.json`, and the minimap reader takes the ten
+heroes from there.
+
+The parts, each runnable on its own:
+
+```sh
+uv run python -m hok.hud.layout <id> --show out.png    # where the clock, score, K/D/A and gold sit in this video
+uv run python -m hok.hud.roster <id>                   # the ten heroes and the player's own, from the loading screen
+uv run python -m hok.hud.read <id>                     # read the whole video; --refit keeps the readings and only fits again
+uv run python -m hok.hud.review <id> --n 32            # sample frames, pre-label them, draw check sheets for a person
+uv run python -m hok.hud.score                         # score the digit reader on the hand-checked frames
+uv run python -m hok.hud.digits_synth --n 8000 --val 600   # synthetic digit sheets
+uv run python -m hok.hud.digits train --epochs 40          # digit reader v1, synthetic only
+uv run python -m hok.hud.digits_real build                 # real HUD rows, labelled by the game's rules
+uv run python -m hok.hud.digits_real train --name hud_digits_v2   # v2: v1 + the real rows
+uv run python -m hok.hud.screen_text <id>              # all text on screen, once a second
+uv run python -m hok.hud.timers <id>                   # countdowns: own respawn, cooldown buttons, respawn slots
+uv run python -m hok.hud.timers <id> --review          # check sheet of the cooldown buttons
+uv run python -m hok.hud.timers --score                # score cooldowns on the hand-checked sheets
+uv run pytest -q                                       # the timeline and cleaning rules
+```
+
+How it works: the fields are found once per video with on-device text
+recognition (`hok.ocr`, Apple Vision), because every video places them
+differently. The numbers themselves are read by a small detector of the ten
+digits (`hok.hud.digits`): text recognition alone gets the clock and the gold
+right but not the score or the K/D/A, which sit between icons. The detector is
+first trained on synthetic rows, then on real rows from the library's videos
+that are labelled without a person: a row is kept only when the reading agrees
+with a value the game's rules give (the clock must match video time minus match
+start; kills, deaths and assists never go down). Hand-checked frames
+(`data/golden/hud/<id>/`) are never trained on and give the score.
+
+Countdowns are found without knowing the layout: a number at a fixed place
+whose value falls by one a second is a countdown, and what it follows says what
+it is (the player's own respawn starts when their deaths go up, a teammate's
+when the enemy's kills go up, a cooldown starts over and over from the same
+value).
+
 ## Layout
 
 ```
 src/hok/schema/   data contracts: GameState, Event, Card, VideoMeta
-src/hok/          library, prep, assets, cli
+src/hok/          library, prep, assets, cli, frames (decode), ocr (on-device text recognition, macOS)
 src/hok/minimap/  minimap hero recognition: locate, synth, detector, identify, reader, review
+src/hok/hud/      HUD numbers: layout, roster, digit reader, whole-video read, timeline, review, score
+tests/            the timeline and cleaning rules
 kb/               knowledge base: hero table, player profile, taxonomy, glossary, cards
 data/             videos, assets, datasets, golden frames (local only)
 models/           trained weights (local only)
