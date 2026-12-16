@@ -1,0 +1,71 @@
+# Shared vocabulary for cards, pro cases and coach output. v0.
+# A card or a labelled pro decision points at these ids.
+#
+# Think-in-Games uses 40 macro actions built as verb x place: take or defend an
+# objective or tower; fight or group in a zone; clear minions in a lane; take a
+# buff or camp; recall; none. The actions here have the same shape, plus a few
+# finer verbs that coaches use (gank, counter-gank, hold the wave).
+#
+# Lanes are named by function (clash / mid / farm), never top / bottom: the map
+# is rotated for the red side, so top and bottom swap while the functions do not.
+
+zones:
+  clash_lane: 对抗路
+  mid_lane: 中路
+  farm_lane: 发育路
+  river_clash_side: 对抗路侧河道
+  river_farm_side: 发育路侧河道
+  ally_jungle: 我方野区
+  enemy_jungle: 敌方野区
+  ally_high_ground: 我方高地
+  enemy_high_ground: 敌方高地
+
+objectives:
+  tyrant: 暴君          # pit on the farm-lane side
+  overlord: 主宰        # pit on the clash-lane side
+  storm_dragon: 风暴龙王
+
+roles:
+  clash: 对抗路
+  jungle: 打野
+  mid: 中路
+  farm: 发育路
+  roam: 游走
+
+phases:
+  opening: 开局到第一条暴君
+  laning: 对线期
+  mid: 中期转线抱团
+  late: 后期
+
+macro_actions:
+  # lanes
+  clear_wave: {zh: 清线, args: [lane]}
+  push_tower: {zh: 推塔, args: [lane]}
+  defend_tower: {zh: 守塔, args: [lane]}
+  hold_wave: {zh: 控线卡线, args: [lane]}
+  split_push: {zh: 单带, args: [lane]}
+  # jungle
+  farm_own_jungle: {zh: 刷自家野区}
+  invade_jungle: {zh: 反野, args: [camp]}
+  defend_jungle: {zh: 守野区, args: [camp]}
+  # objectives
+  take_objective: {zh: 打龙, args: [objective]}
+  contest_objective: {zh: 争龙抢龙, args: [objective]}
+  set_up_objective: {zh: 提前落位控视野, args: [objective]}
+  # fights
+  gank: {zh: 抓人, args: [lane]}
+  counter_gank: {zh: 反蹲, args: [lane]}
+  ambush: {zh: 蹲草, args: [zone]}
+  pick_off: {zh: 抓单}
+  team_fight: {zh: 打团}
+  dive: {zh: 越塔, args: [lane]}
+  disengage: {zh: 撤退拉扯}
+  # movement and tempo
+  rotate: {zh: 支援转线, args: [lane]}
+  group: {zh: 抱团, args: [lane]}
+  protect_carry: {zh: 保后排}
+  scout: {zh: 探视野, args: [zone]}
+  recall: {zh: 回城补状态}
+  defend_base: {zh: 守高地守家}
+  end_game: {zh: 一波}

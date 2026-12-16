@@ -1,0 +1,38 @@
+.venv/
+__pycache__/
+*.pyc
+# videos, audio, frames, downloaded game assets and trained weights stay local
+data/videos/
+data/assets/
+data/inbox/**
+!data/inbox/*/
+!data/inbox/*/.gitkeep
+models/
+*.pt
+data/datasets/
+data/golden/
+data/reports/
+runs/
+.ruff_cache/
+.DS_Store
+*.egg-info/
+.claude/settings.local.json
+# the player's own profile (see kb/player.example.yaml)
+kb/player.yaml
+# no videos, audio or images in the repository, wherever they sit
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.flv
+*.ts
+*.m4a
+*.wav
+*.mp3
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.webp
+*.bmp
+*.npy

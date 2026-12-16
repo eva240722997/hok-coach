@@ -1,0 +1,40 @@
+# Jargon the speech recogniser tends to get wrong, with the form we store.
+# Used to bias recognition and to correct transcripts. Hero, item and spell
+# names are not listed here: they come from data/assets/official (run `hok assets`).
+# Seed list; grows as transcripts are checked.
+
+terms:
+  - {term: 蓝buff, aliases: [蓝爸爸, 蓝霸符, 蓝]}
+  - {term: 红buff, aliases: [红爸爸, 红霸符, 红]}
+  - {term: 暴君, aliases: [小龙]}
+  - {term: 主宰, aliases: [大龙]}
+  - {term: 风暴龙王, aliases: [龙王]}
+  - {term: 河蟹, aliases: [河道之灵, 河道蟹]}
+  - {term: 兵线}
+  - {term: 清线}
+  - {term: 卡线}
+  - {term: 控线}
+  - {term: 转线}
+  - {term: 带线, aliases: [单带]}
+  - {term: 反野}
+  - {term: 反蹲}
+  - {term: 蹲草}
+  - {term: 抓边}
+  - {term: 越塔}
+  - {term: 支援}
+  - {term: 抱团}
+  - {term: 拉扯}
+  - {term: 开团}
+  - {term: 先手}
+  - {term: 后手}
+  - {term: 视野}
+  - {term: 经济}
+  - {term: 惩击}
+  - {term: 闪现}
+  - {term: 对抗路, aliases: [边路, 上单]}
+  - {term: 发育路, aliases: [射手路, 下路]}
+  - {term: 游走, aliases: [辅助]}
+  - {term: 一塔}
+  - {term: 二塔}
+  - {term: 高地}
+  - {term: 水晶}

@@ -1,0 +1,705 @@
+# HoK Coach: architecture
+
+Status: design v0.1, 2026-12-16. The video library and the data contracts exist
+as code; everything under "Perception", "Knowledge" and "Coach" is design.
+
+## 1. The idea in one page
+
+The coach is three systems joined by one data contract.
+
+```
+  videos you give me                       your own games
+  (teaching / pro POV / broadcast)               │
+          │                                      │
+          ▼                                      ▼
+  ┌───────────────────────────────────────────────────────┐
+  │ PERCEPTION   video ──► GameState timeline + Event log │   the hard part
+  └──────────────┬─────────────────────────┬──────────────┘
+                 │                         │
+                 ▼                         │
+  ┌─────────────────────────────┐          │
+  │ KNOWLEDGE                   │          │
+  │  teaching ► cards           │          │
+  │  pro games ► cases, norms   │          │
+  └──────────────┬──────────────┘          │
+                 │ knowledge base          │ GameState (JSON)
+                 ▼                         ▼
+  ┌───────────────────────────────────────────────────────┐
+  │ COACH   state + retrieved knowledge ──► advice        │
+  │  playbook ─► post-game review ─► (later) live         │
+  └───────────────────────────────────────────────────────┘
+```
+
+**The contract is `GameState`**: one JSON object describing the game at one
+moment (clock, heroes, positions, health, towers, lanes, objectives, recent
+events). It is the same idea as Tencent's Think-in-Games (TiG), where a language
+model reads the game state as JSON, picks a macro action from a fixed menu and
+explains why. The difference is where the JSON comes from: TiG reads it from the
+game engine, we have to rebuild it from pixels and sound.
+
+That difference is the whole project. In TiG's results, reasoning models with
+no training on the game already pick the same macro action as the human player
+75% (QwQ-32B) to 87% (DeepSeek-R1) of the time once they are given a good state;
+smaller plain models score 53-67%. So the plan is:
+
+- **Perception gets most of the engineering.** Its quality caps everything else.
+- **No model training for the reasoning.** The coach is an API call: state plus
+  retrieved knowledge in, advice out.
+- **Knowledge comes from your videos**, with every piece of advice traceable to
+  the second of video it came from.
+
+Scope: macro play first (where to be, what to take, when to fight or leave),
+the same scope TiG chose. Mechanics (combos, skill aim) come later, if at all.
+
+Boundary: the system reads only what is on the screen and in the audio. No
+memory reading, packet capture or input automation. It runs on recorded video
+first; section 9 covers live use.
+
+## 2. What the screen actually shows
+
+I checked this against real 1080p frames from three public videos (a teaching
+video, a first-person ranked game, and a pro player's view re-cut by a
+commentator) and the spectator-view screenshots in the TiG article.
+
+### 2.1 Player view
+
+| Region | What it gives | How to read it |
+|---|---|---|
+| Minimap, top-left | Hero avatars with a coloured ring (red = enemy, blue = ally, green = self), tower icons, minion dots, jungle camp markers, dragon icons | Register to the map, then detect + classify moving things and probe fixed spots |
+| Teammate strip, right of the minimap | Four ally avatars, each with a health bar | Fixed boxes: bar fill, grey = dead |
+| Target panel, top centre | The locked target: exact HP and max HP ("1749/2800"), four stat numbers, avatar | Digit reader + avatar match |
+| Clock and score, top-right | Game time "00:47", team kills "0 vs 0" | Digit reader |
+| Own K/D/A, top-right | Three numbers | Digit reader |
+| Gold, left edge | One number under the coin | Digit reader |
+| Skill cluster, bottom-right | Cooldown seconds on each skill and the summoner spell | Digit reader + dimming |
+| Bars over units | Level badge, health fill (green = self, blue = ally, red = enemy), mana, player name; monsters show HP as a number | Bar detector, then fill ratio, digits, name text |
+| System feed, left middle | Text such as "空间之灵已刷新" | Text recognition |
+| Kill banner, top centre | Killer and victim avatars, kill type | Detector + avatar match |
+| Loading screen, before the game | All ten heroes, skins, player names, which five are blue and which red | Card detector + avatar / text match |
+
+Not visible in the player view unless the player opens the scoreboard: other
+players' gold, items and cooldowns. Enemies are on the minimap only while
+someone on your team can see them.
+
+### 2.2 Spectator, replay and broadcast views
+
+The TiG screenshots show the in-game replay layout: a column of five heroes down
+each side with health and status, a playback bar at the bottom, and a minimap
+with full vision. Spectating and replays are drawn from the blue side's view by
+default.
+
+The KPL broadcast (three frames of the 2026 Summer Final, checked in the survey
+of section 12) shows:
+
+- Top bar: kills, tower and objective counts, team gold, clock. It is
+  periodically replaced by stat cards, so the clock and gold disappear at times.
+- Under it: countdowns for the two objective pits, or "存活" while one is alive.
+- Per player: name, portrait, level, health and mana bars, summoner spell icon,
+  a ready dot (probably the ultimate). No lasting per-player gold or items.
+- Minimap: both teams at all times, the camera rectangle, pit countdowns. Five
+  or more avatars stack on each other in fights.
+
+This is the richest source for positions: all ten heroes, always.
+
+### 2.3 What video editing does to the HUD
+
+Each of the three sample videos broke a naive "fixed pixel positions" reader in
+a different way:
+
+- **Letterbox**: the game sits in a band with black bars above and below.
+- **Crop and zoom**: the commentator's cut slices off the left edge of the
+  minimap and the right edge of the settings column.
+- **Burned-in subtitles**: a caption band covers the recall and skill buttons.
+- **Creator captions**: text overlaid on a corner of the game.
+
+So the HUD position must be found per video, and re-found after every cut. And
+every reader must be able to answer "that part of the screen is covered" instead
+of returning a wrong number.
+
+One upside: burned-in subtitles are the creator's own corrected transcript. For
+teaching videos they are often a better text source than speech recognition.
+
+### 2.4 What each kind of video is good for
+
+| | Teaching | Pro first-person | Broadcast / spectator | Your own game |
+|---|---|---|---|---|
+| Explained reasoning | Strong | Rare | Some (casters) | None |
+| All ten positions | Only when visible | Only when visible | Always | Only when visible |
+| Everyone's gold and items | When the scoreboard is opened | Same | Team gold in the top bar; per-player only in occasional panels | Same |
+| Decisions of one role, in detail | Good | Best | Good, all roles at once | This is what gets reviewed |
+
+## 3. Design rules for capture quality
+
+1. **Register before reading.** First find where the HUD is in this video, then
+   read. No hard-coded pixel positions anywhere.
+2. **Use the cheapest reader that works.** Digits in a fixed game font need a
+   tiny classifier, not a general text recogniser. Bars need a pixel ratio.
+   Detection models are for things that move.
+3. **Closed sets per match.** Once the ten heroes are known, "which hero is this
+   avatar" is a choice among five, not among 140 heroes and their skins.
+4. **Every value carries its own trust.** Value, confidence, source, and one of
+   seen / inferred / occluded / unknown. "Unknown" is a valid, useful answer:
+   "enemy jungler unseen for 14 s" is exactly what a coach needs.
+5. **Fuse over time.** The clock goes up one second per second, kills never go
+   down, a hero cannot cross the map in one second. Those rules fix most
+   single-frame reading errors for free.
+6. **Read the same fact two ways.** A kill shows up in the banner, the score,
+   the K/D/A, the feed and the announcer's voice. Agreement gives confidence;
+   disagreement is a free bug report.
+7. **Remember what is no longer visible.** Last seen position plus elapsed time
+   gives where a hidden enemy can be. Observed kill time plus the rules gives
+   when a camp or dragon returns.
+8. **Nothing is done until it has a number.** Each reader is scored against
+   hand-checked frames (section 8).
+9. **Big vision model as teacher, small models at runtime.** Claude labels and
+   audits frames offline; small local models do the per-frame work.
+
+## 4. Perception pipeline
+
+```
+ source video
+     │
+ ┌───▼──────────────────────────────────────────────────────────────────────┐
+ │ P0 Ingest      probe, audio track, preview sheets            [built]     │
+ └───┬──────────────────────────────────────────────────────────────────────┘
+ ┌───▼──────────────────────────────────────────────────────────────────────┐
+ │ P1 Segment     in-game / loading screen / scoreboard / death / talking   │
+ │                head / replay-within-video; split on cuts                 │
+ └───┬──────────────────────────────────────────────────────────────────────┘
+ ┌───▼──────────────────────────────────────────────────────────────────────┐
+ │ P2 Register    game rectangle, HUD anchors, minimap-to-map transform,    │
+ │                covered regions  ──► LayoutProfile per segment            │
+ └───┬───────────┬────────────────┬──────────────────┬──────────────┬───────┘
+ ┌───▼────┐ ┌────▼──────┐ ┌───────▼───────┐ ┌────────▼───────┐ ┌────▼──────┐
+ │ P3 HUD │ │ P3 Minimap│ │ P3 Main view  │ │ P3 Text        │ │ P3 Audio  │
+ │ digits │ │ heroes,   │ │ unit bars,    │ │ feed, banner,  │ │ speech,   │
+ │ bars   │ │ towers,   │ │ units, tracks │ │ names,         │ │ announcer │
+ │ 2-5 Hz │ │ camps,    │ │ 10-15 Hz      │ │ subtitles      │ │ lines     │
+ │        │ │ waves     │ │               │ │ on change      │ │           │
+ │        │ │ 5-10 Hz   │ │               │ │                │ │           │
+ └───┬────┘ └────┬──────┘ └───────┬───────┘ └────────┬───────┘ └────┬──────┘
+     └───────────┴────────────────┼──────────────────┴──────────────┘
+                     raw observations: typed, timestamped, with confidence
+ ┌────────────────────────────────▼─────────────────────────────────────────┐
+ │ P4 Fuse        timeline, hero tracks, voting, hidden-enemy belief,       │
+ │                timers, lane state, events, derived features              │
+ └────────────────────────────────┬─────────────────────────────────────────┘
+        timeline.json   tracks.parquet   states.jsonl   events.jsonl
+```
+
+### P1 Segment
+
+Label every second of video: in-game, loading screen, scoreboard open, dead
+(grey screen), not the game at all (talking head, slides), or a replay inside
+the video. A small image classifier on downscaled frames is enough. Cuts are
+found from frame differences and from jumps in the game clock.
+
+### P2 Register
+
+Produces a `LayoutProfile` for each segment:
+
+- **Game rectangle**: remove letterbox bars and static bands.
+- **HUD anchors**: a small detector finds the minimap, clock block, gold badge,
+  skill cluster, teammate strip and target panel. The HUD is anchored to screen
+  corners, so a cropped video loses some anchors and keeps the rest; each corner
+  group is fitted on its own.
+- **Minimap fine alignment**: match the minimap's fixed terrain drawing against a
+  reference image. This gives the exact square and the transform from minimap
+  pixels to map coordinates, which position accuracy depends on.
+- **Covered regions**: caption bands and cropped-off areas. Readers aimed there
+  return "occluded".
+
+### P3 Readers
+
+What a player-view screen holds beyond the minimap avatars, zone by zone, how
+each item is read and in what order the readers get built, is in
+[CAPTURE_PLAN.md](CAPTURE_PLAN.md) (in Chinese; from one global-client game
+watched second by second, 2026-12-16).
+
+**Clock (first reader to build).** Four digits in a fixed font. Per-frame
+reading, then a fit of video time to game time as straight-line pieces. Inside a
+piece the clock is known to the second; breaks between pieces are cuts, pauses,
+fast-forwards or a new match. That fit is `timeline.json`, and every other
+observation is keyed to game time through it.
+
+**Other HUD numbers and bars.** Score, K/D/A, gold, cooldowns, target HP,
+teammate bars. Same digit classifier, same smoothing.
+
+**Roster.** Read the ten heroes from the loading screen when the video has one
+(the sample teaching video does: two rows of five hero cards, one team per row,
+with player names). Otherwise
+collect avatars from the minimap, teammate strip and kill banners over the first
+minutes and match them against the official avatar set. The minimap draws the
+hero's default avatar whatever skin is worn (seen for two skinned heroes in the
+sample game), so its gallery is one picture per hero; loading cards and the
+teammate strip show skin art.
+
+**Minimap.** The global picture, and the most important reader after the clock.
+
+- Fixed spots: for each tower, camp and objective, check whether its icon is
+  present at its known map position. No detection model needed.
+- Heroes: crop the minimap and enlarge it before detection (the avatars are
+  about 40 px across at 1080p, and the whole minimap about 290 px). Ring colour gives the team; the avatar is
+  matched against the five heroes of that team. Tracking carries identity
+  through fights where avatars stack on top of each other.
+- Minions: coloured dots along each lane give the wave position and which way it
+  is moving.
+- Countdowns: the broadcast minimap draws objective pit timers. Wherever a timer
+  is on screen it is read, in preference to computing it from rules.
+- Avatar size is not constant: since season S42 minimap avatars play a zoom
+  animation, so the detector has to accept a range of sizes.
+- Training data: synthetic only. `hok.minimap.synth` pastes hero avatars in
+  team-coloured rings onto clean map backgrounds (per-pixel median of real
+  minimap crops over three minutes, which removes everything that moves) and
+  adds what real videos add: other map colouring, the two pits swapped, the
+  map drawn larger than its frame, avatars cut by the edge, stacks, ping
+  markers that cover a face, countdown numbers, range circles, corner buttons,
+  scoreboard portraits, watermarks, popups, cropping, blur and compression,
+  enemy rings that are purple or pink instead of red, and avatars shown as
+  the mirror image of the official picture.
+  Real frames are for scoring only (`data/golden/minimap/`), so the score is
+  honest. Every item on that list was added after a false alarm or a miss on a
+  real frame; that loop (score, look at the mistakes, teach the generator) is
+  how the reader improves.
+- Ring colours, as the user gave them (2026-12-16) and as their screenshots
+  show: red is an enemy; blue or pale blue is a teammate; the one green ring
+  is the player; a purple or pink ring (two of about thirty enemy rings in the
+  screenshots) counts as red, so enemy. What makes a ring purple is not known.
+- Two models: a detector with three classes (ally, enemy, self, told apart by
+  ring colour, so hue is never augmented) and an identity model over all heroes
+  that can be limited to the ten heroes of the match, or to the heroes of the
+  avatar's own team once the loading screen has been read.
+- Hero classes come from `kb/heroes.csv`: the official mainland list, each
+  hero's English name on the global version, and whether the global icon is
+  the same picture. Where it differs, both pictures train the same class. The
+  global version also has heroes of its own. Some carry a mainland hero's
+  skills under another name and face (Ata for 猪八戒, Garuda for 嬴政,
+  Lapulapu for 牛魔, Fatih for 曹操, Devara for 司空震): each is a row and a
+  class of its own, with the mainland hero in the `kit_of` column, so the
+  roster can name either and the coach still knows the skills. Others come
+  from Arena of Valor; those without a picture yet (Florentino, Annette,
+  Lorion) are listed but are not classes. `uv run python -m hok.minimap.names`
+  draws the whole table for checking by eye. So
+  does any extra picture in `data/assets/minimap/variants/`: 元流之子 is played
+  as a boy or a girl, the official avatar shows both, the minimap shows only
+  the one in play, so each half is a picture of its own.
+- The minimap is found per video by matching the clean background at several
+  sizes (`hok.minimap.locate`) and stored in `meta.json`. Broadcast layouts
+  draw a different map and are not found yet.
+
+**Main view.** Health bars over units are rigid, regular shapes, far easier to
+detect than 140 heroes times their skins. Detect bars first, read level, health
+and mana from each, then attach the unit beneath. Hero identity comes from
+linking the on-screen unit to the minimap: the camera angle is fixed, so screen
+position maps to map position once the camera centre is known. Full unit
+detection and tracking (minions, monsters, skill effects) comes after that and
+matters more for mechanics than for macro play.
+
+**Text.** System feed, kill banner text, player names, and burned-in subtitles.
+Run only when the region changes.
+
+**Audio.** Speech recognition for coaches and casters (section 6). Later, the
+announcer's fixed voice lines as a second source for events.
+
+### P4 Fuse
+
+- **Hero tracks**: one track per hero, smoothed, with a speed limit. Assignment
+  of detections to heroes uses appearance and motion together.
+- **Hidden enemies**: from the last sighting, grow the area the hero could have
+  reached. The coach sees `last_seen: {zone, seconds ago}` and
+  `can reach me in N s`.
+- **Timers**: camp and objective respawns from observed kill time plus season
+  rules; death timers; summoner spells seen being used.
+- **Lane state**: wave front position, push direction, which waves are due.
+- **Events**: kills, towers, objectives, fights, recalls, enemy missing or
+  spotted. Each event lists the sources that agreed on it.
+- **Derived features**: numbers advantage by area, who is missing, tower and
+  objective difference, game phase.
+- **Season rules** live in one versioned file (`rules/<season>.yaml`): spawn
+  times, respawn periods, protection windows. These change between seasons, so
+  each video is tagged with its season.
+
+### Outputs per video
+
+| File | Content | Rate |
+|---|---|---|
+| `timeline.json` | Video time to game time, match boundaries, segment labels | per segment |
+| `tracks.parquet` | Hero positions | 5-10 Hz |
+| `states.jsonl` | Full `GameState` | 1 Hz |
+| `events.jsonl` | Event log | per event |
+
+## 5. The GameState contract
+
+Defined in `src/hok/schema/state.py`, with a worked example in
+`docs/examples/gamestate.json` (illustrative values, generated from the schema).
+The parts:
+
+| Part | Fields |
+|---|---|
+| Time | `video_time_s`, `game_time_s`, `match_id`, `patch` |
+| Point of view | layout (player / spectator / broadcast), side (blue / red), which hero is "me" |
+| Score | kills per team |
+| Heroes x10 | hero, team, role, player, position + named zone, alive, respawn, health, level, gold, K/D/A, items, ultimate ready, summoner spell cooldown |
+| Me | gold, mana, skill cooldowns, locked target |
+| Map | towers, lane states, jungle camps, objectives |
+| Recent events | last minute or so |
+| Derived | features computed by fusion |
+
+Two conventions:
+
+- **Uncertain values are wrapped**: `{"v": 0.62, "conf": 0.9, "state": "seen",
+  "age_s": 0}`. For a hidden enemy the position reads `{"v": {...last seen...},
+  "state": "inferred", "age_s": 14}`.
+- **Positions use the player's own frame**: own base at (0, 0), enemy base at
+  (1, 1), as the minimap draws it in all three sample videos. The side is stored
+  separately because lanes and dragon pits are not symmetric between sides.
+  Lanes are named by function (clash / mid / farm), never top / bottom.
+  Confirmed by the survey: the red side's map is rotated 180 degrees so the
+  player's base is always bottom-left; for blue the farm lane is the bottom
+  lane and the clash lane the top, for red the reverse; the Tyrant pit is
+  always on the farm-lane side and the Overlord pit on the clash-lane side.
+
+The coach does not get the wrapped form. A renderer turns it into compact TiG
+style JSON: plain values where confidence is high, `"unknown"` where it is not,
+zone names instead of coordinates.
+
+## 6. Knowledge pipeline
+
+Two kinds of learning, because the two kinds of video teach differently.
+
+### 6.1 Teaching videos: what coaches say
+
+```
+ video ─► transcript ─► chapters ─► grounding ─► cards ─► merge ─► playbook
+```
+
+1. **Transcript.** Speech recognition and subtitle reading are run both, then
+   merged line by line, with the glossary (`kb/glossary.yaml` plus official
+   hero, item and spell names) correcting game terms. Subtitles win where they
+   exist.
+2. **Chapters.** Split the transcript into topics.
+3. **Grounding.** For each chapter, attach what was on screen: a few keyframes,
+   and from perception the game clock, the heroes and the map state. "At this
+   point you should..." becomes "at 1:45, as jungler, after the second camp...".
+4. **Cards.** Claude turns each chapter into knowledge cards
+   (`src/hok/schema/knowledge.py`):
+
+   | Field | Meaning |
+   |---|---|
+   | `situation` | When this applies |
+   | `advice` | What to do |
+   | `rationale` | Why it works |
+   | `exceptions` | When not to |
+   | `roles`, `heroes`, `vs_heroes`, `phases` | Where it is relevant |
+   | `macro_actions` | Ids from `kb/taxonomy.yaml` |
+   | `trigger` | Optional condition over GameState, for automatic alerts |
+   | `evidence` | Video id, time span, the coach's exact words, frames |
+   | `confidence`, `patch`, `status` | How much to trust it |
+
+   Rules for this step: only what the coach said or clearly showed, no outside
+   knowledge mixed in; the exact quote and time span are mandatory; text stays
+   in the source language.
+5. **Merge.** A new card that repeats an existing one adds its evidence there
+   and raises confidence. A card that contradicts one is kept and both are
+   flagged. Nothing is overwritten silently.
+6. **Playbook.** Per role and hero, an ordered study guide generated from the
+   cards, with links back to the video moments. This is the first thing you can
+   use, and it needs almost no perception.
+
+### 6.2 Pro games: what strong players do
+
+1. Perception turns the game into tracks, states and events.
+2. **Norms** by role and game time: where they stand, when they first rotate,
+   when objectives are taken, gold curves.
+3. **Decisions.** At each decision point (after a kill, when a wave is cleared,
+   30 s before an objective, on respawn) store the state and the macro action
+   the player then took. Labels follow TiG's method: the action is written back
+   onto the seconds leading up to it, and when two overlap the more important
+   one wins. Tencent's JueWu-SL gives a starting order of importance: push
+   tower, fight, farm lane, farm jungle, return, move. It also gives a second
+   label that needs no action list: the map cell where the player's next series
+   of attacks happens, which can be read straight from tracks and events.
+4. **Case library.** The coach can look up "in situations like this, pros did X
+   in 8 of 10 cases".
+5. When casters or the player explain a play, that speech goes through 6.1 and
+   is linked to the decision.
+
+### 6.3 Who does the distilling
+
+The step takes a prepared bundle (transcript chunk, keyframes, perception
+summary, taxonomy, glossary) and returns cards in a fixed schema. Two ways to run
+it against the same bundle:
+
+- **In a Claude Code session**: I read the bundle and write the cards. No setup,
+  good for the first videos while the card format is still being tuned.
+- **Claude API**: for volume and for anything that must run without a session.
+  Structured outputs keep cards valid against the schema, the Batches API halves
+  the price for work that can wait, and prompt caching covers the fixed prefix
+  (instructions, taxonomy, glossary). Default model `claude-opus-5-5`; a cheaper
+  model for bulk passes is a cost decision for you to make once there are
+  numbers.
+
+## 7. Coach
+
+One engine, three ways to use it.
+
+```
+ GameState ─► triggers (rules, instant) ─────────────────┐
+     │                                                   ├─► advice
+     └─► retrieve cards + similar pro cases ─► Claude ───┘
+```
+
+- **Triggers**: card conditions and timers evaluated directly on the state.
+  Instant, no model call. "Tyrant in 30 s", "enemy jungler unseen 15 s and you
+  are past the river".
+- **Retrieval**: cards filtered by role, hero, phase and situation tags, plus
+  the nearest pro decisions.
+- **Reasoning**: state JSON and retrieved knowledge go to Claude, which answers
+  in TiG's shape: a short analysis, then one instruction.
+
+| Mode | Input | Output | Needs |
+|---|---|---|---|
+| Playbook | Knowledge base | Study guide per role and hero | 6.1 only |
+| Review | Recording of your game | Timestamped moments: what happened, what the cards say, what pros do, and the two or three habits that cost most | Perception on your footage |
+| Live | Screen during play | Spoken short calls | Review working well first |
+
+Review finds moments worth discussing by itself: deaths, lost objectives, long
+stretches away from where pros stand at that time, triggers that fired.
+
+A useful trick for review: if the game's own replay of your match can be
+recorded in spectator view, the two recordings together give both what was true
+and what you could see at that moment. Advice then separates "you could not have
+known" from "it was on your minimap". To be confirmed that the replay shows this.
+
+## 8. Measuring quality
+
+- **Golden set**: hand-checked frames and short clips, a few hundred per reader,
+  drawn from every layout and video kind. Claude proposes the labels, a person
+  confirms.
+- **Per-reader metrics and first targets**:
+
+  | Reader | Metric | Target |
+  |---|---|---|
+  | Clock | exact match after smoothing | 100% of in-game seconds |
+  | HUD digits | exact match per field | 99% |
+  | Minimap heroes | found when visible / correct identity | 97% / 97% |
+  | Minimap position | error as share of map width | under 2% |
+  | Events | precision and recall | 97% |
+
+- **Measured so far: minimap heroes** (2026-12-16, `uv run python -m hok.minimap.score`).
+  Two golden sets, 52 frames, 255 scored avatars, 240 of them with a hero
+  name: a teaching video (37 frames, one every 20 s) and a clip of another
+  game with another map colouring (15 frames, one every 3 s).
+
+  | Models | Found | False alarms | Team right | Hero, no roster | Hero, ten of the match | Hero, five of the team |
+  |---|---|---|---|---|---|---|
+  | detector v1 + identity v1 | 255 / 255 | 16 | 255 / 255 | 92.6% | 95.9% | 96.7% |
+  | detector v3 + identity v2 | 253 / 255 (99.2%) | 4 (precision 98.4%) | 253 / 253 | 95.8% | 98.3% | 100% |
+  | detector v3 + identity v3 | 253 / 255 (99.2%) | 4 (precision 98.4%) | 253 / 253 | 95.8% | 97.5% | 99.2% |
+  | detector v4 + identity v4 (current) | 253 / 255 (99.2%) | 0 | 253 / 253 | 94.6% | 98.3% | 99.6% |
+
+  Identity v3 is v2 trained again on the corrected hero table (145 classes:
+  the global version's own heroes are classes of their own). The v4 models
+  add purple and pink enemy rings and mirrored avatars to the training
+  scenes. Hero scores of v2, v3 and v4 differ by two or three avatars, which
+  is the spread between training runs, not a change in quality; the four
+  false alarms are gone.
+
+  When no roster is known, the identity model's own confidence says how far a
+  name can be trusted. On these two sets with identity v4: every name given
+  at 0.5 or more was right (206 of 206); of the names under 0.5, 22 of 35.
+  So with no roster a name under 0.5 is a guess. With the roster of the
+  avatar's team the choice is among five and nearly every name is right.
+
+  A third set, the user's 15 screenshots (`data/golden/minimap/user_shots/`,
+  several games and videos), scores finding and team only: 74 scored avatars,
+  22 hard ones (arcs behind other avatars, one map dimmed by a shop popup,
+  three boxes on screen furniture beyond the map's border, which the pipeline
+  crops away). Its boxes started from detector v3, so v3's own score there
+  means nothing; detector v4 found 74 of 74 with no false alarm and every
+  team right, the purple and pink rings included.
+
+  How far to trust these numbers: the labels were checked by Claude frame by
+  frame, not yet by the user. Boxes and hero names started from a model's own
+  reading, which favours the model on avatars a person could argue about. The
+  generator was taught from the mistakes on these same two videos, so a third
+  video is the first fair test. Avatars with only an arc of ring showing are
+  marked hard and left out both ways (37 of them). The two misses are avatars
+  cut by the map edge or mostly behind another avatar; of detector v3's four
+  false alarms two sat on a ring that peeks out from behind another avatar.
+  The user looked at the readings of their screenshots, said they were mostly
+  right, confirmed that a purple or pink ring is an enemy, and corrected one
+  hero: an ally the model called 露娜 at 0.09 is 铠 (`user_shots/verified.json`; `hok.minimap.score`
+  re-reads it for every model). The cause: that avatar is the mirror image of
+  铠's official picture. Flipped back, the same model reads 铠 at 0.86, and
+  the official picture matches the crop at 0.90 flipped against 0.16 as shown.
+  The map in that screenshot is not mirrored and the other avatars in it are
+  not, so why this one is remains unknown; of 92 avatars in the screenshots it
+  is the only clear case: of 34 avatars there read with confidence over 0.8,
+  the official picture fits 31 better as shown, by a wide margin, and none
+  better mirrored. The generator now mirrors 15% of avatars, and identity v4
+  reads this one as 铠 at 0.62. Reading a crop both ways and keeping the
+  surer answer is not the fix: about 1% of ordinary avatars give a confident
+  wrong name when mirrored.
+- **Rule violations as a free metric**: clock going backwards, kills
+  decreasing, impossible jumps, banner and score disagreeing. Counted on every
+  video with no labels needed; a rise means something broke.
+- **Label where it hurts**: frames where sources disagree or confidence is low
+  go to the golden set first.
+- **End to end**: on held-out pro games, hide what the pro did, ask the coach,
+  compare. This is TiG's accuracy metric, so there is a published reference
+  (about 87% for a strong general model reading engine state). It measures
+  perception and knowledge together.
+
+## 9. Live use
+
+The engine is the same; live adds a screen source and a latency budget: rule
+triggers answer instantly, a model call every 10-20 s or on events takes a
+second or two. It reads the mirrored screen only and speaks advice; it never
+touches the game or its inputs.
+
+Clause 6.4(6) of Tencent's game licence bans playing through third-party
+software that Tencent did not make or authorise, with no exception for
+advice-only tools. Enforcement is aggressive: in September 2026 a phone running
+the Doubao assistant drew a "third-party assist tool" ban with its agent
+switched off. So live use in ranked play risks the account. Recorded review has
+no such problem, and practice or custom matches are the place to try live mode.
+
+## 10. Build order
+
+| Step | What | Done when |
+|---|---|---|
+| 0 | Library, contracts, ingest | Built: videos go in, audio and previews come out |
+| 1 | Segment + register + clock | Every provided video has a correct `timeline.json` |
+| 2 | Teaching distillation | First playbook for your role from your teaching videos |
+| 3 | Minimap | Ten hero tracks, towers, camps, objectives per game. Started first at the user's request. Built: finding the minimap in a video, hero detection, team and identity, scored on checked real frames (section 8). Not built: tracking through stacks, towers, camps, objectives, broadcast layouts |
+| 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log |
+| 5 | Main view + fusion | Health, levels, hidden-enemy belief, lane state: full GameState |
+| 6 | Pro cases + review mode | Review report on one of your own games |
+| 7 | Live | Spoken calls in a practice match |
+
+Step 2 comes early on purpose: it gives you something to study after a few
+videos, and it only needs the clock from step 1 to pin advice to game time.
+
+## 11. Tools
+
+| Need | Choice | Note |
+|---|---|---|
+| Language, packaging | Python 3.12, uv | |
+| Decode | ffmpeg (hardware decode on Apple Silicon) | |
+| Detection | Ultralytics YOLO on MPS | Already used in `../vision` |
+| Digits, icons, scene labels | Small PyTorch classifiers | |
+| Text on screen | To benchmark: Apple Vision, PaddleOCR | Chinese accuracy on game fonts decides |
+| Speech | FunASR Paraformer-zh with a hotword list first; Qwen3-ASR on MLX with a context prompt as second pass | To be benchmarked on real coach audio; section 12 |
+| Storage | JSON lines, Parquet, DuckDB for queries | |
+| Contracts | Pydantic | `src/hok/schema` |
+| Knowledge base | YAML files in `kb/` | Readable and diffable by hand |
+| Reasoning | Claude API | Section 6.3 |
+| Reference data | Official hero, item and spell lists and avatars (`hok assets`); `kb/heroes.csv` maps them to global-version names | 140 heroes, 115 items, 12 spells, 140 avatars, 32 global icons that differ |
+
+## 12. Prior art
+
+From a web survey on 2026-12-16. Every source below was opened and read unless
+marked otherwise.
+
+**Detection data for this game.** Nothing public is reusable at scale. The
+Roboflow sets are tiny or off-target (10 to 2,945 images; the largest covers ten
+heroes only), and the GitHub projects ship weights without data or a licence.
+The closest work is a Bilibili demo of a YOLO model for all-hero minimap avatars
+trained on synthetic data, with no public code. So the minimap training set is
+built here, synthetically, as section 4 plans.
+
+**Minimap tracking in other games.** Three results back the approach.
+
+- PandaScore (League of Legends, 2018) trained on champion portraits plus
+  synthetic minimap artefacts and used a sequence model to carry positions
+  through overlaps: over 95% within 20 px. A detector trained on real frames
+  failed on champions it had not seen.
+- Maknee (2021) trained on fully synthetic minimaps and reached AP50 0.999 on
+  real frames, against 0.20 for a model trained on 100k real crops at a single
+  resolution. Fully covered icons were still missed, which is what tracking is
+  for.
+- PandaScore (2023) handles HUD layout changes by fitting a parametrised
+  overlay template to detected boxes, the same idea as P2.
+
+**Main view.** A Tencent paper (arXiv 1907.07854) found units by health-bar
+template matching, took self / friend / enemy from the bar colour, then
+classified the hero image. It ran at about 5 fps and broke on new skins. Hence
+bars first here, and identity from the minimap link, not from the hero's look.
+
+**State and intent representations.**
+
+- JueWu-SL (arXiv 2011.12582): the feature list worth mirroring (health,
+  cooldowns, gold, level, buffs, past positions; kill, gold and tower
+  differences; time; a minimap grid) and the intent labels used in 6.2.
+- TiG (arXiv 2508.21365): 40 macro actions built as verb x place: take or defend
+  objectives and towers; fight or group by zone (three lanes, two river halves,
+  each jungle, each high ground); clear minions by lane; take each buff and
+  camp; recall; none. The prompt is the state JSON plus the candidate actions;
+  the answer is analysis, then action. No code, data or weights are released.
+  `kb/taxonomy.yaml` follows the same shape.
+- Every Tencent system reads the game engine. None goes from pixels to state.
+
+**Speech recognition.** Accuracy figures are vendor-reported on different test
+sets, so the ranking is a starting point only.
+
+| Model | Vocabulary biasing | On Apple Silicon |
+|---|---|---|
+| FunASR Paraformer-zh | Hotword list | Yes (`funasr`); speed not measured |
+| Qwen3-ASR 0.6B / 1.7B | Context prompt | Yes (`mlx-qwen3-asr`); about 12-33x realtime on an M4 Pro |
+| Fun-ASR-Nano | Hotword list | CPU; GPU support unconfirmed |
+| SenseVoice-Small | None documented | Yes, very fast |
+| Whisper large-v3 / turbo | Soft prompt only | Yes (`mlx-whisper`); weakest on Mandarin in FunASR's tests |
+
+**Still open.**
+
+- Whether the minimap avatar changes with the skin. In the one game checked it
+  does not (two heroes in skins showed default avatars). One game is thin
+  evidence; a recording of the same hero in two skins would settle it.
+- Season timings. Sources disagree (the first objective spawn is given as 2:00
+  or 4:00) and S46 announces further changes. They stay in per-season config,
+  and timers read from the screen take priority.
+- Position belief for hidden enemies. No MOBA-specific prior work was found.
+
+Sources: [TiG](https://arxiv.org/abs/2508.21365) ·
+[JueWu-SL](https://arxiv.org/abs/2011.12582) ·
+[health-bar detection](https://arxiv.org/abs/1907.07854) ·
+[PandaScore 2018](https://www.pandascore.co/blog/league-of-legends-getting-champion-coordinates-from-the-minimap-using-deep-learning) ·
+[PandaScore 2023](https://pandascore.co/blog/automated-object-localisation-in-esports-video-streams) ·
+[Maknee](https://maknee.github.io/blog/2021/League-ML-Minimap-Detection2) ·
+[synthetic minimap demo](https://www.bilibili.com/video/BV1QHymYuEPD/) ·
+[FunASR](https://github.com/modelscope/FunASR) ·
+[mlx-qwen3-asr](https://github.com/moona3k/mlx-qwen3-asr/) ·
+[map mirroring](https://zhuanlan.zhihu.com/p/269491417) ·
+[Tencent game licence](https://game.qq.com/contract.shtml)
+
+## 13. Assumptions to confirm
+
+- The user plays the global version (said 2026-12-16) and names heroes in
+  Chinese; their profile and hero pool are in `kb/player.yaml`
+  (kept out of the repository; `kb/player.example.yaml` is the template). The videos
+  studied so far are from the mainland client (王者荣耀), so both rosters and
+  both sets of icons have to work. Knowledge is kept in Chinese. The official
+  hero list of the global version has not been synced: the table rests on the
+  mainland list, the Fandom wiki, 58 heroes shown on the official global site
+  and what the user said, and the wiki is behind the game.
+- Roles in scope: jungle, mid, farm lane and clash lane. Confirmed by the user
+  on 2026-12-16; they do not play roam. Mid comes first (the user's choice);
+  the order of the other three is not decided yet.
+- Your own games will be screen recordings from your tablet (16:10, a layout the
+  sample videos do not cover yet).
+- Still open after the user's answers of 2026-12-16: their rank; what the
+  global client calls Garuda, Lapulapu, Fatih and Devara in Chinese; pictures
+  of Florentino (佛洛伦, in the user's jungle pool), Annette and Lorion, which
+  no source found so far has, so the identity model cannot name them yet.
+- The global client draws the same minimap avatars as the mainland one, as far
+  as one video shows: on `pov_8a399c62` (global client, 2026-10) the reader,
+  given the ten heroes from the loading screen, boxed and named the avatars on
+  the six frames looked at. Not scored yet. A crowded cluster sometimes gets
+  two boxes on one avatar.
+- Frame times: until 2026-12-16 the frame sampler labelled every frame half a
+  sampling step too early (15 s at one frame per 30 s). Fixed in
+  `minimap/frames.py` and `prep.py`; the stored times of the `teach_35247930`
+  golden set were corrected and checked against the video. Those of `clip_pov`
+  could not be checked (its clip is not in the library). Scores are unaffected:
+  they are computed on the stored images.

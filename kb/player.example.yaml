@@ -1,0 +1,14 @@
+# The player this coach is for. Copy to kb/player.yaml (kept out of the repository)
+# and fill in. Hero names are the mainland names in kb/heroes.csv.
+
+client: global        # global or mainland
+rank: unknown
+
+roles:                # in the order to work on them
+  - mid
+
+heroes:
+  mid:
+    - 张良
+
+minimap_notes: []     # anything the player says about how their minimap looks
