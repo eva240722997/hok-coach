@@ -663,7 +663,14 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
   none wrong or made up; the four misses are numbers under the slash drawn
   across a button. `pov_54251709` has another button layout: six cooldown
   buttons found, not checked. Teammates' respawn slots found: four and two;
-  not checked.
+  not checked. The mainland teaching video (a third layout, swept in Chinese
+  and English) gives the own respawn after both of its deaths (16 and 28 s),
+  five cooldown buttons and two respawn slots; none of it checked by eye.
+  A first try of the digit reader on the four checked buttons, one frame at a
+  time and never trained on them: 89 of 96 right, two of the numbers under the
+  slash among them, six missed and one made up. The two sources fail in
+  different places, so the plan is to read the found places with the digit
+  reader and keep the countdown fit.
 
 - **Rule violations as a free metric**: clock going backwards, kills
   decreasing, impossible jumps, banner and score disagreeing. Counted on every
