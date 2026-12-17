@@ -21,7 +21,8 @@ from a card, and every card carries the coach's words and a link to the moment.
     @hero *                         # a chapter for each other hero that still has cards
     ## 选人
     @video b87980a6                 # every card of that video not placed by hand
-    @range 1c68e1ef 07 15           # cards 07 to 15 of that video, a point each
+    @range 1c68e1ef 07 15           # cards 07 to 15 of that video, a point each; a card about a hero
+                                    # goes to that hero's chapter instead when the outline has one
     ## 不收录
     7a27b929-27 : 只是这一局的临场反应
 
@@ -77,7 +78,8 @@ def parse(text: str) -> dict:
             chapter["note"] = (chapter.get("note", "") + " " + line[1:].strip()).strip()
         elif chapter is not None and line.startswith("@range"):  # @range 1c68e1ef 07 15: those cards, a point each
             _, video, first, last = line.split()
-            chapter["points"] += [{"cards": [f"{video}-{n:0{len(first)}d}"]} for n in range(int(first), int(last) + 1)]
+            ids = [f"{video}-{n:0{len(first)}d}" for n in range(int(first), int(last) + 1)]
+            chapter["points"].append({"fill": "range", "ids": ids, "cards": []})
         elif chapter is not None and line.startswith("@"):
             kind, _, arg = line[1:].partition(" ")
             chapter["points"].append({"fill": kind, "arg": arg.strip(), "cards": []})
@@ -87,32 +89,40 @@ def parse(text: str) -> dict:
 
 
 def expand(doc: dict, found: dict[str, Card]) -> dict:
-    """Fill the `@hero` and `@video` lines with the cards nobody placed by hand."""
+    """Fill the `@hero`, `@range` and `@video` lines with the cards nobody placed by hand.
+
+    Heroes go first: a card about playing a hero belongs in that hero's chapter, wherever a
+    range or a video line would have put it.
+    """
     taken = {i for ch in doc["chapters"] for pt in ch["points"] for i in pt["cards"]}
     taken |= {i for item in doc["left_out"] for i in item["cards"]}
+
+    def take(fits) -> list[dict]:
+        got = [i for i, c in found.items() if i not in taken and fits(i, c)]
+        taken.update(got)
+        return [{"cards": [i]} for i in got]
+
+    lines = [pt for ch in doc["chapters"] for pt in ch["points"] if "fill" in pt]
+    for pt in lines:
+        if pt["fill"] == "hero" and pt["arg"] != "*":
+            pt["got"] = take(lambda i, c, h=pt["arg"]: h in c.heroes)
+    for ch in doc["chapters"]:
+        if "{hero}" in ch["title"]:  # a chapter for every other hero that still has cards, the most cards first
+            left = Counter(c.heroes[0] for i, c in found.items() if i not in taken and c.heroes)
+            ch["each"] = [{"title": ch["title"].replace("{hero}", h), "points": take(lambda i, c, h=h: c.heroes[:1] == [h])} for h, _ in left.most_common()]
+    for pt in lines:
+        if pt["fill"] == "video":
+            pt["got"] = take(lambda i, c, v=pt["arg"]: i.startswith(v + "-"))
+        elif pt["fill"] == "range":
+            pt["got"] = take(lambda i, c, ids=frozenset(pt["ids"]): i in ids)
     chapters = []
     for ch in doc["chapters"]:
-        if "{hero}" in ch["title"]:  # one chapter for every hero that still has cards, the most cards first
-            left = [h for i, c in found.items() if i not in taken for h in c.heroes[:1]]
-            for hero, _ in Counter(left).most_common():
-                points = [{"cards": [i]} for i, c in found.items() if i not in taken and c.heroes[:1] == [hero]]
-                taken |= {pt["cards"][0] for pt in points}
-                chapters.append({"title": ch["title"].replace("{hero}", hero), "points": points})
+        if "each" in ch:
+            chapters += ch["each"]
             continue
-        points = []
-        filled = any("fill" in pt for pt in ch["points"])
-        for pt in ch["points"]:
-            if "fill" not in pt:
-                points.append(pt)
-                continue
-            for i, c in found.items():
-                fits = pt["arg"] in c.heroes if pt["fill"] == "hero" else i.startswith(pt["arg"] + "-") if pt["fill"] == "video" else False
-                if fits and i not in taken:
-                    taken.add(i)
-                    points.append({"cards": [i]})
-        ch["points"] = points
-        if points or not filled:  # a hero or video chapter with no cards left is not shown
-            chapters.append(ch)
+        points = [q for pt in ch["points"] for q in (pt.get("got", []) if "fill" in pt else [pt])]
+        if points or not any("fill" in pt for pt in ch["points"]):  # a filled chapter with no cards left is not shown
+            chapters.append({**ch, "points": points})
     doc["chapters"] = chapters
     return doc
 
@@ -250,12 +260,12 @@ def render(role: str) -> tuple[str, list[str], dict]:
             ids = [i for i in pt["cards"] if i in found]
             if not ids:
                 continue
-            said_by = {author(e.video_id) for i in ids for e in found[i].evidence}
+            said_in = {e.video_id for i in ids for e in found[i].evidence}
             out += _card(found[ids[0]], lead=True)
             for i in ids[1:]:
                 out += _card(found[i], lead=False)
-            if len(said_by) > 1:
-                out.append(f"- {len(said_by)} 位作者都讲到这一点：{'、'.join(sorted(said_by))}")
+            if len(said_in) > 1:  # videos, not authors: one coach's words can sit on several channels
+                out.append(f"- {len(said_in)} 个视频都讲到这一点")
             out.append("")
     out += ["## 出处", ""]
     for v in videos:

@@ -45,7 +45,7 @@ def test_render_leads_with_the_first_card_and_counts_authors(monkeypatch):
     text, problems, n = P.render("mid")
     assert problems == [] and n == {"cards": 2, "points": 1, "chapters": 1, "videos": 2, "left_out": 0}
     assert "**标题a-01**" in text and "- 同一观点：标题b-01" in text
-    assert "2 位作者都讲到这一点：乙、甲" in text or "2 位作者都讲到这一点：甲、乙" in text
+    assert "- 2 个视频都讲到这一点" in text
     assert "## 速记：教练反复强调的" in text and "「要确保有绝对线权」" in text
 
 
@@ -86,6 +86,11 @@ def test_expand_fills_hero_and_video_lines_with_cards_not_placed_by_hand():
     assert P.check(doc, found) == ["1 card(s) neither in a chapter nor under 不收录: a-04"]
 
 
-def test_range_line_places_a_run_of_cards_a_point_each():
-    doc = P.parse("title: 通用\nsources: all_roles\n## 一\n@range a 02 04\n")
+def test_range_line_places_a_run_of_cards_a_point_each_but_hero_chapters_go_first():
+    found = {i: card(i) for i in ("a-01", "a-02", "a-03", "a-04")}
+    found["a-03"] = found["a-03"].model_copy(update={"heroes": ["孙策"]})
+    doc = P.expand(P.parse("title: 通用\nsources: x\n## 一\n@range a 02 04\n## 不收录\na-01 : 寒暄\n"), dict(found))
     assert [pt["cards"] for pt in doc["chapters"][0]["points"]] == [["a-02"], ["a-03"], ["a-04"]]
+    doc = P.expand(P.parse("title: 通用\nsources: x\n## 一\n@range a 01 04\n## 英雄：{hero}\n@hero *\n"), dict(found))
+    assert [pt["cards"] for pt in doc["chapters"][0]["points"]] == [["a-01"], ["a-02"], ["a-04"]]
+    assert doc["chapters"][1]["title"] == "英雄：孙策" and doc["chapters"][1]["points"] == [{"cards": ["a-03"]}]

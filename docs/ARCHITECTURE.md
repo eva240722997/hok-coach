@@ -531,7 +531,12 @@ Two kinds of learning, because the two kinds of video teach differently.
    use, and it needs almost no perception. *Built: `hok.knowledge.playbook`,
    `uv run hok playbook <name>`. Merging is done in the outline, by hand: cards
    that make the same point go on one line. Raising `confidence` from agreement
-   and flagging contradictions are not built.*
+   and flagging contradictions are not built. On 2026-12-16 the twenty teaching
+   videos gave 1,116 cards (1,367 quotes, each found in its transcript: 1,101
+   word for word, 266 with a misread character put right) and five guides: mid
+   (493 cards, ordered by the course of a game; 33 points join several cards,
+   25 of them from more than one video), general, jungle, farm lane and clash lane (in the order of their
+   videos, not yet merged by topic).*
 
 ### 6.2 Pro games: what strong players do
 
@@ -880,7 +885,7 @@ no such problem, and practice or custom matches are the place to try live mode.
 |---|---|---|
 | 0 | Library, contracts, ingest | Built: videos go in, audio and previews come out |
 | 1 | Segment + register + clock | Every provided video has a correct `timeline.json`. Built for player-view videos, including cut, sped-up and frozen commentary videos and several matches in one video (section 8) |
-| 2 | Teaching distillation | First playbook for your role from your teaching videos. Built: subtitle reader and transcripts for the twenty teaching videos (`hok subs`), card format and its check (`docs/CARDS.md`, `hok cards`). Cards and playbooks are local files (`kb/cards/`, `kb/playbook/`), not in the repository |
+| 2 | Teaching distillation | First playbook for your role from your teaching videos. Built: subtitle reader and transcripts for the twenty teaching videos (`hok subs`), card format and its check (`docs/CARDS.md`, `hok cards`), cards for all twenty videos and a playbook for each of the four roles plus a general one (`hok playbook`). Cards and playbooks are local files (`kb/cards/`, `kb/playbook/`), not in the repository |
 | 3 | Minimap | Ten hero tracks, towers, camps, objectives per game. Started first at the user's request. Built: finding the minimap in a video, hero detection, team and identity, and the layers under the avatars (towers with health state, camps, buffs, river monsters, minion waves: `hok map`), each scored on checked real frames (section 8). Not built: tracking through stacks, broadcast layouts |
 | 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player; the ten heroes; the player's respawn times; cooldowns on the global client. **Stopped here by the user's decision (2026-12-16):** pop-up text, scoreboard details, shop and end screen are not built |
 | 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |

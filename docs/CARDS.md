@@ -80,10 +80,17 @@ evidence:
 - The quote is the coach's words as the transcript has them, lines joined with
   "，". Lines may be left out from the start or the end of a passage, not words
   from the middle of a line. A character the reader plainly got wrong may be put
-  right (a look-alike: 井且 → 并且, 天招 → 大招, a stray mark at the end of a
-  line); nothing else is changed. A slip that is the creator's own, a word that
-  only sounds like the right one, stays as it is in the quote; `advice` uses
-  the right word.
+  right (a look-alike: 井且 → 并且, 天招 → 大招); a stray character, digit or
+  piece of an overlay at the start or the end of a line may be dropped; nothing
+  else is changed. A slip that is the creator's own, a word that only sounds
+  like the right one, stays as it is in the quote; `advice` uses the right
+  word.
+- A whole line too garbled to quote is not skipped inside a quote. End the
+  quote before it, and if the lines after it are needed, give them as a second
+  evidence entry.
+- When the coach makes the same point again later in the video, add the place
+  to the card as further evidence. When the later passage adds something, it is
+  a new card.
 - The span is the passage the quote comes from, at most two minutes. Quote the
   sentences that carry the advice, not the whole chapter.
 - A reader of the card must be able to see from the quote alone that the coach
@@ -98,7 +105,7 @@ kb/cards/<role>/<video_id>.yaml      role: mid, jungle, farm, clash, all_roles
 video: teach_1416e89f
 title: ...
 author: ...
-demo_hero: 妲己        # optional: the hero the coach plays in the video
+demo_hero: 妲己        # optional: the hero played in the game on screen; leave out when the video shows several
 cards:
   - id: 1416e89f-01
     ...
@@ -120,7 +127,7 @@ uv run hok playbook mid              # kb/playbook/mid.outline.txt + cards -> kb
 The outline (`kb/playbook/<name>.outline.txt`; the form is described at the
 top of `src/hok/knowledge/playbook.py`) orders the cards into chapters. One
 line is one point; several ids on a line are cards from different places that
-make the same point, and the guide then says how many authors made it. Put two
+make the same point, and the guide then says how many videos made it. Put two
 cards on one line only when they say the same thing, not when they are about
 the same subject: a reader takes "同一观点" at its word. The outline adds no
 advice of its own. A card that is in no chapter and not under 不收录 (with a
