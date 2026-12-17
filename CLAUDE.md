@@ -16,12 +16,20 @@ order and which parts exist.
   second, and writes `timeline.json` and `hud.json` beside the video
   (`--lang zh-Hans en-US` for a mainland-client video). Game time anywhere
   else comes from `hok.hud.read.game_time`, never from video time.
+- `uv run hok map <id>` (after `hud`) reads towers, camps, buffs, river monsters
+  and minion waves off the minimap into `minimap.json`.
+- Teaching videos are the knowledge base, not test material for the readers:
+  `uv run hok subs <id>` reads the burned-in subtitles into `transcript.json`,
+  `uv run hok script <id>` prints it, cards are written from it by the rules in
+  `docs/CARDS.md`, and `uv run hok cards` checks every quote against the
+  transcript.
 - `src/hok/schema/` holds the contracts. `GameState` is what perception produces
   and what the knowledge pipeline and coach consume. Change it deliberately and
   bump `SCHEMA_VERSION`.
 - `kb/` is the knowledge base. Cards are YAML, in the language of the source
   video, and every card cites the video id, time span and the coach's exact
-  words. Never write a card from general knowledge of the game.
+  words. Never write a card from general knowledge of the game. `kb/cards/` and
+  `kb/playbook/` are local only: they hold the coaches' words.
 
 ## Rules for perception code
 
@@ -47,6 +55,9 @@ order and which parts exist.
 - Commentary videos are cut, sped up and frozen. Anything timed goes through
   `timeline.json` (`game_time`, and `timers.game_axis` for countdowns), never
   through differences of video time.
+- A tower's minimap icon is its health bar: it empties from the top as the
+  tower loses health, and a drained icon is a standing tower. Only plain map
+  is a fallen one.
 - Frame times come from `hok.frames` (`fps=...:round=up`); a plain ffmpeg `fps=`
   filter labels frames half a step early.
 
@@ -62,5 +73,5 @@ order and which parts exist.
 
 macOS on Apple Silicon (use MPS for PyTorch). Run everything through `uv run`.
 `uv run pytest -q` and `uv run ruff check src tests` before committing. The
-repository is public: no videos, images, weights or `kb/player.yaml` in it
+repository is public: no videos, images, weights, cards or `kb/player.yaml` in it
 (`.gitignore` covers them; check `git status` before each commit).

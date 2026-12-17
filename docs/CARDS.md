@@ -1,0 +1,108 @@
+# Writing knowledge cards from a teaching video
+
+A card is one piece of advice a coach gave, written so that a player can act on
+it, with the place in the video where it was said. The schema is
+`src/hok/schema/knowledge.py`; a finished file to copy the form from is
+`kb/cards/mid/teach_1416e89f.yaml` (local, see "Where cards live").
+
+## The source
+
+```
+uv run hok script <video_id>     # the transcript: start in seconds, m:ss, the line
+```
+
+The transcript is the subtitles burned into the video, read by text recognition.
+It is the only source. Nothing from general knowledge of the game goes into a
+card: not a reason the coach did not give, not a number, not a hero the coach did
+not name. If the coach gave no reason, `rationale` is `""`.
+
+The reading has slips: a wrong character here and there, a line read twice, a
+stray character at the end of a line. Where the meaning is still plain, use the
+line. Where it is not, leave that point out; do not guess what was meant.
+
+## What becomes a card
+
+- Go through the whole transcript in order. Every point of teaching gets a card:
+  a rule (when X, do Y), a principle, a timing, a matchup, a way to execute
+  something, a common mistake and its fix.
+- One card, one piece of advice. A list the coach gives as a list ("three
+  things") stays one card. Two different situations are two cards.
+- Greetings, requests to like and subscribe, jokes, and play-by-play with no
+  lesson in it ("nice, got the kill") are not cards.
+- When the coach explains a general point through the game on screen, write the
+  general point, and put what was on screen into `situation`.
+- A teaching video of five minutes gives about twenty cards. Fewer than one card
+  a minute of teaching means points were skipped.
+
+## Fields
+
+| Field | What goes in it |
+|---|---|
+| `id` | `<video id without teach_>-<two digits>`, in the order of the video |
+| `title` | The advice in one line |
+| `kind` | `principle`, `rule`, `timing`, `matchup`, `mechanic`, `mistake` |
+| `roles` | `clash`, `jungle`, `mid`, `farm`, `roam`. The roles the advice is for; `[]` when it is for everyone |
+| `heroes` | Only when the advice is about playing that hero. Official Chinese names from `kb/heroes.csv` (column `cname`), also where the coach uses a nickname |
+| `vs_heroes` | Only when the advice is about playing against that hero |
+| `phases` | `opening` (the first minutes, up to the first tyrant), `laning`, `mid`, `late`. Leave out when the coach ties it to no phase |
+| `situation` | When this applies |
+| `advice` | What to do |
+| `rationale` | Why, as the coach gave it; `""` if he gave none |
+| `exceptions` | When not to, if the coach said so |
+| `macro_actions` | Ids from `kb/taxonomy.yaml`, with a place where it is clear: `rotate`, `gank(farm_lane)` |
+| `priority` | 1 = the heart of the video, what the coach stresses or repeats; 3 = an ordinary point; 5 = an aside |
+| `evidence` | One to three places where the coach says it (below) |
+
+`situation`, `advice`, `rationale` and `title` are written in the language of the
+video, in plain words, keeping the coach's own terms (线权, 掉点, 提速) and his
+numbers exactly. `confidence`, `patch`, `status`, `trigger` and `related` are left
+out; they are filled in when cards are merged.
+
+## Evidence
+
+```yaml
+evidence:
+  - video_id: teach_1416e89f
+    t_start_s: 172.1      # start of the first line quoted
+    t_end_s: 187.8        # start of the line after the last one quoted
+    quote: 首先我们抓边的时候要确保有绝对线权，第二就是观察敌方压线深不深
+    game_time_s: 94       # only when the coach names a game time, or the script shows one
+```
+
+- The quote is the coach's words as the transcript has them, lines joined with
+  "，". Lines may be left out from the start or the end of a passage, not words
+  from the middle of a line. A character the reader plainly got wrong may be put
+  right; nothing else is changed.
+- The span is the passage the quote comes from, at most two minutes. Quote the
+  sentences that carry the advice, not the whole chapter.
+- A reader of the card must be able to see from the quote alone that the coach
+  said what `advice` says. If the quote does not show it, the card claims too
+  much.
+
+## Where cards live
+
+```
+kb/cards/<role>/<video_id>.yaml      role: mid, jungle, farm, clash, all_roles
+
+video: teach_1416e89f
+title: ...
+author: ...
+cards:
+  - id: 1416e89f-01
+    ...
+```
+
+`kb/cards/` stays out of the public repository (`.gitignore`): a card file holds
+a large part of a creator's script word for word.
+
+## The check
+
+```
+uv run hok cards <video_id>      # this video's cards
+uv run hok cards                 # all of them
+```
+
+It fails a card whose quote is not in the cited video inside the cited span
+(a character put right is allowed, not more than one in ten), a card with no
+evidence, an unknown hero name or macro action, a repeated id. A file is
+finished when the check reports no problems.

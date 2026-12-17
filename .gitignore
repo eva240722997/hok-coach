@@ -19,6 +19,9 @@ runs/
 .claude/settings.local.json
 # the player's own profile (see kb/player.example.yaml)
 kb/player.yaml
+# cards and playbooks quote the coaches' videos word for word: they stay local too
+kb/cards/
+kb/playbook/
 # no videos, audio or images in the repository, wherever they sit
 *.mp4
 *.mkv

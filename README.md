@@ -145,15 +145,48 @@ it is (the player's own respawn starts when their deaths go up, a teammate's
 when the enemy's kills go up, a cooldown starts over and over from the same
 value).
 
+## Towers, camps, buffs, river monsters and minion waves
+
+```sh
+uv run hok map <id>            # after hok hud; --redo reads the video again
+```
+
+Reads the layers under the avatars off the minimap twice a second and writes
+`minimap.json` next to the video: each tower as up, low (its icon drains with
+its health) or down, with the window in which it fell; camp and buff markers
+cleared and back, with the countdown before a buff returns; the two river
+monsters; minion dots per lane and the start of each wave. Scores are in
+`docs/ARCHITECTURE.md` section 8.
+
+```sh
+uv run python -m hok.minimap.layers <id> --sheet 6 --seed 3   # check sheet of random moments, enlarged
+uv run python -m hok.minimap.layers --score                   # score against the hand-checked sheets
+```
+
+## Teaching videos: transcript and cards
+
+```sh
+uv run hok get <link> --kind teaching --role mid   # YouTube or Bilibili
+uv run hok subs <id>           # read the burned-in subtitles into transcript.json; --redo recognises again
+uv run hok script <id>         # print the transcript for reading
+uv run hok cards               # check every knowledge card against the transcript it quotes
+```
+
+A card is one piece of advice a coach gave, with the video, the time span and
+his exact words (`docs/CARDS.md`). Cards and the playbooks made from them are
+local files under `kb/cards/` and `kb/playbook/`: they quote the videos word
+for word and are not part of this repository.
+
 ## Layout
 
 ```
 src/hok/schema/   data contracts: GameState, Event, Card, VideoMeta
 src/hok/          library, prep, assets, cli, frames (decode), ocr (on-device text recognition, macOS)
-src/hok/minimap/  minimap hero recognition: locate, synth, detector, identify, reader, review
+src/hok/minimap/  minimap hero recognition: locate, synth, detector, identify, reader, review; layers (towers, camps, buffs, river monsters, minions)
+src/hok/knowledge/  teaching videos: subtitles (transcript), cards (load and check)
 src/hok/hud/      HUD numbers: layout, roster, digit reader, whole-video read, timeline, review, score
-tests/            the timeline and cleaning rules
-kb/               knowledge base: hero table, player profile, taxonomy, glossary, cards
+tests/            the timeline and cleaning rules, the minimap layer rules, the subtitle and card rules
+kb/               knowledge base: hero table, player profile, taxonomy, glossary; cards and playbooks (local only)
 data/             videos, assets, datasets, golden frames (local only)
 models/           trained weights (local only)
 docs/             design

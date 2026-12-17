@@ -379,6 +379,33 @@ teammate strip show skin art.
   sizes (`hok.minimap.locate`) and stored in `meta.json`. Broadcast layouts
   draw a different map and are not found yet.
 
+*Layers under the avatars (built: `hok.minimap.layers`, `uv run hok map <id>`,
+output `minimap.json`).* Towers, camps, buffs, the two river monsters and
+minion dots are read twice a second at fixed places on a 300 by 300 minimap
+with the player's base bottom left. No model: colour rules, the video's own
+clean map as the reference, and rules over time.
+
+- A place under an avatar is "covered", not "empty". A frame whose map differs
+  from the clean map everywhere (a panel, a big portrait, the scoreboard) is
+  not a minimap frame. A tint over the whole map (the screen going red at low
+  health) is taken off before colours are read.
+- **A tower's icon shows its health.** It is filled with the team colour from
+  the foot up, and the part above the remaining health is emptied: a dark red
+  outline for an enemy tower, a dark shape for an ally. A tower can stand at
+  its last sliver for minutes; only plain map means it fell. So a tower reads
+  `up`, `low` (drained icon) or `down`, and the fall is placed between the
+  last standing and the first `down` reading that stays. Counting team colour
+  alone reported drained towers as fallen.
+- Camp and buff markers are orange on the global client and yellow on the
+  mainland one. The countdown before a buff or a river monster comes back is
+  read by the HUD digit reader and fitted to the moment of zero.
+- Minion dots count only on a lane, outside avatars and tower icons, and where
+  the surroundings are the map. The first dots near the own base give the wave
+  starts.
+- Events come out with game time from `timeline.json`: tower falls with the
+  window they happened in, `low_from`, camp and buff cleared and back, river
+  monsters taken, wave starts per lane.
+
 **Main view.** Health bars over units are rigid, regular shapes, far easier to
 detect than 140 heroes times their skins. Detect bars first, read level, health
 and mana from each, then attach the unit beneath. Hero identity comes from
@@ -468,7 +495,10 @@ Two kinds of learning, because the two kinds of video teach differently.
 1. **Transcript.** Speech recognition and subtitle reading are run both, then
    merged line by line, with the glossary (`kb/glossary.yaml` plus official
    hero, item and spell names) correcting game terms. Subtitles win where they
-   exist.
+   exist. *Built so far: the subtitle reader only (`hok.knowledge.subtitles`,
+   `uv run hok subs <id>`, score in section 8). All twenty teaching videos in
+   the library carry burned-in subtitles, so speech recognition has not been
+   needed yet.*
 2. **Chapters.** Split the transcript into topics.
 3. **Grounding.** For each chapter, attach what was on screen: a few keyframes,
    and from perception the game clock, the heroes and the map state. "At this
@@ -490,7 +520,9 @@ Two kinds of learning, because the two kinds of video teach differently.
 
    Rules for this step: only what the coach said or clearly showed, no outside
    knowledge mixed in; the exact quote and time span are mandatory; text stays
-   in the source language.
+   in the source language. The working rules are in `docs/CARDS.md`, and
+   `uv run hok cards` fails any card whose quote is not in the cited video
+   inside the cited span.
 5. **Merge.** A new card that repeats an existing one adds its evidence there
    and raises confidence. A card that contradicts one is kept and both are
    flagged. Nothing is overwritten silently.
@@ -764,6 +796,57 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
   (the number on screen at a known clock time against the fitted moment of
   zero); all twelve agree within half a second.
 
+- **Measured: minimap layers** (2026-12-16, `uv run python -m hok.minimap.layers <id> --sheet N --seed S`,
+  then `--score`; labels in `data/golden/minimap_layers/`). Three videos, two
+  global and one mainland, checked by Claude against the enlarged minimap; the
+  user has not looked at these sheets.
+
+  | Layer | First sheets (18 frames) | Fresh sheets after two fixes (12 frames, 2 rightly refused as not a minimap) |
+  |---|---|---|
+  | Towers (`up` / `low` / `down`) | 251 of 252 | 154 of 154 |
+  | Camps | 176 of 181 | 109 of 111 |
+  | Buffs | 68 of 68 | 38 of 38 |
+  | River monsters | 26 of 27 | 13 of 13 |
+  | Countdown digits | 6 of 7 | 3 of 3 |
+  | Minion dots | 87 marked: 24 false, 12 missed | 26 marked: 0 false, 12 missed |
+
+  The first sheets found two faults, both fixed before the second: the five
+  wrong camps were all yellow markers of the mainland client read as cleared
+  (the rule knew only the global orange), and the false minion dots sat on a
+  panel, a big portrait and the red lane arrows (the rule now asks that a
+  dot's surroundings are the map). What is still wrong on the fresh sheets:
+  two camp markers read `down` in the second they fade back in, and minion
+  recall (dots on or beside a tower icon, a pair in mid lane). Wave starts come
+  out at 33.0 s apart on all three lanes of all three videos, which is the
+  game's wave interval.
+
+  Tower falls were checked against film strips of the place over game time
+  for six of the 21 falls reported in the two global videos, the ones earlier
+  rules had got wrong or left unclear: each reported window contains the fall
+  seen on the strip, and a tower that stayed at its last sliver for the last
+  three minutes of a game is reported `low`, not fallen. The other fifteen
+  windows were not checked one by one. Known gaps: on the mainland
+  video a teal icon takes the place of an ally second tower after its body is
+  gone (meaning unknown, that fall is not reported); a fall needs five `down`
+  readings, so a tower falling in the last two seconds of a video can be
+  missed.
+
+- **Measured: subtitles** (2026-12-16, `uv run python -m hok.knowledge.subtitles <ids> --sheet N --seed S`).
+  Each sample is a random moment of a teaching video: the cue the transcript
+  holds for that instant against the picture. Fourteen videos, two moments
+  each, checked by Claude.
+
+  | Sheet | Moments | Right | Wrong |
+  |---|---|---|---|
+  | seed 2, first scoring | 28 | 23 | 3 showed the neighbouring line (moments within 0.06 s of a line change), 2 carried one extra character read off an icon behind the line |
+  | seed 3, after the rule for the extra character, first scoring | 28 (4 with no subtitle on screen) | 26 | 2 with one wrong character each (虾 for 下, 況 for 况) |
+
+  The seed 1 sheet was used while building the reader and is not a score.
+  From the two wrong characters in about 230 on the second sheet, expect about
+  one character in a hundred to be misread; hero names and jargon are where it
+  shows (米莱迪 for 米莱狄). Cards may put such a character right
+  (`docs/CARDS.md`).
+
 - **Rule violations as a free metric**: clock going backwards, kills
   decreasing, impossible jumps, banner and score disagreeing. Counted on every
   video with no labels needed; a rise means something broke.
@@ -793,16 +876,23 @@ no such problem, and practice or custom matches are the place to try live mode.
 | Step | What | Done when |
 |---|---|---|
 | 0 | Library, contracts, ingest | Built: videos go in, audio and previews come out |
-| 1 | Segment + register + clock | Every provided video has a correct `timeline.json`. Built for player-view videos: the three in the library have one (section 8) |
-| 2 | Teaching distillation | First playbook for your role from your teaching videos |
-| 3 | Minimap | Ten hero tracks, towers, camps, objectives per game. Started first at the user's request. Built: finding the minimap in a video, hero detection, team and identity, scored on checked real frames (section 8). Not built: tracking through stacks, towers, camps, objectives, broadcast layouts |
-| 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player. The order within this step follows [CAPTURE_PLAN.md](CAPTURE_PLAN.md) section 6 |
-| 5 | Main view + fusion | Health, levels, hidden-enemy belief, lane state: full GameState |
+| 1 | Segment + register + clock | Every provided video has a correct `timeline.json`. Built for player-view videos, including cut, sped-up and frozen commentary videos and several matches in one video (section 8) |
+| 2 | Teaching distillation | First playbook for your role from your teaching videos. Built: subtitle reader and transcripts for the twenty teaching videos (`hok subs`), card format and its check (`docs/CARDS.md`, `hok cards`). Cards and playbooks are local files (`kb/cards/`, `kb/playbook/`), not in the repository |
+| 3 | Minimap | Ten hero tracks, towers, camps, objectives per game. Started first at the user's request. Built: finding the minimap in a video, hero detection, team and identity, and the layers under the avatars (towers with health state, camps, buffs, river monsters, minion waves: `hok map`), each scored on checked real frames (section 8). Not built: tracking through stacks, broadcast layouts |
+| 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player; the ten heroes; the player's respawn times; cooldowns on the global client. **Stopped here by the user's decision (2026-12-16):** pop-up text, scoreboard details, shop and end screen are not built |
+| 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |
 | 6 | Pro cases + review mode | Review report on one of your own games |
 | 7 | Live | Spoken calls in a practice match |
 
 Step 2 comes early on purpose: it gives you something to study after a few
 videos, and it only needs the clock from step 1 to pin advice to game time.
+
+On 2026-12-16 the user narrowed capture: "the most important part is already
+done". What is left to build in perception is the rest of step 3 (towers,
+camps, objectives and minion waves on the minimap); after that the work moves
+to step 2 for mid lane and to step 6. The coach will therefore not know who
+killed whom, items, health, mana or levels. Sections 2 to 5 still describe
+those parts of the screen; they are a record of what is there, not a plan.
 
 ## 11. Tools
 

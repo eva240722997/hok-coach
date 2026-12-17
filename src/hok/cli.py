@@ -204,6 +204,56 @@ def cmd_hud(args) -> int:
     return 0
 
 
+def cmd_map(args) -> int:
+    """Read towers, camps, buffs, river monsters and minion waves off the minimap."""
+    from .minimap import layers  # here: it loads the avatar and digit models
+
+    for meta in _resolve(args.ids, args.all):
+        print(meta.id)
+        print(layers.describe(layers.run(meta.id, redo=args.redo)))
+    return 0
+
+
+def cmd_subs(args) -> int:
+    """Read the subtitles burned into a teaching video into transcript.json."""
+    from .knowledge import subtitles  # here: it loads the text recogniser
+
+    for meta in _resolve(args.ids, args.all):
+        out = subtitles.run(meta.id, args.fps, redo=args.redo)
+        if not out["bands"]:
+            print(f"{meta.id}: no subtitles found")
+            continue
+        shown = sum(c["t1"] - c["t0"] for c in out["cues"])
+        print(f"{meta.id}: {len(out['cues'])} lines, {out['characters']} characters, on screen for {_fmt_duration(shown)}")
+    return 0
+
+
+def cmd_script(args) -> int:
+    """Print a teaching video's transcript for reading."""
+    from .knowledge import cards
+
+    for meta in _resolve(args.ids, False):
+        text = cards.script(meta.id)
+        if not text:
+            print(f"{meta.id}: no transcript; run `hok subs {meta.id}` first", file=sys.stderr)
+            return 1
+        print(f"# {meta.id}  {meta.title}")
+        print(text)
+    return 0
+
+
+def cmd_cards(args) -> int:
+    """Check every knowledge card: it reads as a card, and its quote is in the cited video at the cited time."""
+    from .knowledge import cards
+
+    found, problems = cards.load(args.role, args.ids)
+    more, tally = cards.check(found)
+    for line in [*problems, *more]:
+        print(line)
+    print(f"{tally['cards']} cards, {tally['quotes']} quotes: {tally['word_for_word']} word for word, {tally['character_put_right']} with a misread character put right, {len(problems) + len(more)} problem(s)")
+    return 1 if problems or more else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="hok", description="Honor of Kings coach: video library and pipeline")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -254,6 +304,28 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-timers", action="store_true", help="skip the countdown search (it reads the whole video's text)")
     p.add_argument("--lang", nargs="+", default=["en-US"], help="text recognition languages; zh-Hans en-US for the mainland client")
     p.set_defaults(fn=cmd_hud)
+
+    p = sub.add_parser("map", help="read towers, camps, buffs, river monsters and minion waves off the minimap (after hud)")
+    p.add_argument("ids", nargs="*")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--redo", action="store_true", help="read the video again instead of using minimap.json")
+    p.set_defaults(fn=cmd_map)
+
+    p = sub.add_parser("subs", help="read a teaching video's burned-in subtitles into transcript.json")
+    p.add_argument("ids", nargs="*")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--fps", type=float, default=4.0, help="readings a second")
+    p.add_argument("--redo", action="store_true", help="recognise the video again instead of using subtitle_ocr.json")
+    p.set_defaults(fn=cmd_subs)
+
+    p = sub.add_parser("script", help="print a teaching video's transcript for reading")
+    p.add_argument("ids", nargs="+")
+    p.set_defaults(fn=cmd_script)
+
+    p = sub.add_parser("cards", help="check the knowledge cards against the transcripts they quote")
+    p.add_argument("ids", nargs="*", help="only the cards of these videos")
+    p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam", "all_roles"], help="only the cards under kb/cards/<role>")
+    p.set_defaults(fn=cmd_cards)
 
     p = sub.add_parser("tag", help="record what a video is about")
     p.add_argument("id")

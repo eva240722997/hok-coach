@@ -5,8 +5,11 @@
     uv run hok get <link> --from 2:10 --to 18:30        # only that part of a long video
     uv run hok get <link> <link> <link>
 
-Works for YouTube and for whatever else yt-dlp reads (Bilibili among them). What
-it does, in order:
+Works for YouTube and Bilibili, and for whatever else yt-dlp reads. A Bilibili
+link may be the page address in any language of the site
+(`bilibili.com/zh-Hans/video/BV...`); of a video in several parts it takes the
+first, the part named by `?p=N`, or with `--playlist` all of them. What it does,
+in order:
 
 1. Asks the site what the link is, without downloading: title, uploader, length,
    chapters, the qualities on offer.
@@ -23,6 +26,7 @@ site sees an anonymous visitor. Videos stay on this machine.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 import uuid
@@ -47,6 +51,24 @@ INFO_KEYS = (
 
 class FetchError(RuntimeError):
     """A link could not be read or downloaded; the message says why and what to try."""
+
+
+_BILIBILI = re.compile(r"^https?://(?:www\.|m\.)?bilibili\.com/(?:[^?#]*/)?video/((?:BV|bv|av|AV)[0-9A-Za-z]+)/?(?:\?([^#]*))?", re.ASCII)
+
+
+def tidy(url: str) -> str:
+    """The address the downloader knows a link by.
+
+    Bilibili serves the same video under a language prefix (`/zh-Hans/video/BV...`) and
+    on its mobile site; the downloader only recognises the plain page address, and reads
+    anything else as an ordinary web page. Only the part number of the query is kept.
+    """
+    url = url.strip()
+    m = _BILIBILI.match(url)
+    if not m:
+        return url
+    part = re.search(r"(?:^|&)p=(\d+)", m.group(2) or "")
+    return f"https://www.bilibili.com/video/{m.group(1)}/" + (f"?p={part.group(1)}" if part else "")
 
 
 def parse_time(text: str | None) -> float | None:
@@ -122,11 +144,17 @@ def look(
     opts = _options(
         cookies_from_browser, noplaylist=not playlist, extract_flat="in_playlist"
     )
+    url = tidy(url)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            return ydl.sanitize_info(ydl.extract_info(url, download=False))
+            info = ydl.sanitize_info(ydl.extract_info(url, download=False))
     except DownloadError as e:
         raise FetchError(_explain(e)) from e
+    if info.get("extractor_key") == "Generic" and not info.get("direct") and not info.get("duration"):
+        # read as an ordinary web page: the "video" is whatever the page embeds, and its
+        # id is the same for every page of the site, so a second link would look like a repeat
+        raise FetchError(f"{url} was not recognised as a video page; give the address of the video itself")
+    return info
 
 
 def ref_of(info: dict, start: float | None = None, end: float | None = None) -> str:
