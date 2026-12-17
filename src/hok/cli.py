@@ -7,7 +7,7 @@ from pathlib import Path
 from . import assets, fetch, library, paths, prep
 from .schema.video import VideoKind
 
-KINDS = [k.value for k in VideoKind]
+KINDS = [k.value for k in VideoKind if k is not VideoKind.ARTICLE]  # an article comes in through `hok text`
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -17,7 +17,7 @@ def _fmt_duration(seconds: float) -> str:
 
 def _resolve(ids: list[str], all_: bool) -> list:
     if all_:
-        return library.all_videos()
+        return [m for m in library.all_videos() if m.probe]  # the videos: an article has nothing to read off a picture
     return [library.load(i) for i in ids]
 
 
@@ -143,6 +143,9 @@ def cmd_list(args) -> int:
     for m in metas:
         p = m.probe
         stages = ",".join(m.stages) or "-"
+        if p is None:
+            print(f"{m.id:16} {m.kind.value:10} {'':>7} text [{stages}] {m.title}")
+            continue
         print(
             f"{m.id:16} {m.kind.value:10} {_fmt_duration(p.duration_s):>7} "
             f"{p.width}x{p.height}@{p.fps:g} [{stages}] {m.title}"
@@ -215,7 +218,25 @@ def cmd_map(args) -> int:
 
 
 def cmd_subs(args) -> int:
-    """Read the subtitles burned into a teaching video into transcript.json."""
+    """Read the subtitles burned into a teaching video into transcript.json, or take its caption file."""
+    if args.captions:
+        from .knowledge import text
+
+        failed = 0
+        for meta in _resolve(args.ids, args.all):
+            if not text.caption_files(meta.id) and meta.source.type == "url":
+                try:  # not saved at download: ask the site once more
+                    fetch.captions(meta)
+                except fetch.FetchError as e:
+                    print(f"{meta.id}: {e}")
+            out = text.captions(meta.id, lang=args.lang, redo=args.redo)
+            if "problem" in out:
+                print(f"{meta.id}: {out['problem']}")
+                failed += 1
+            else:
+                print(f"{meta.id}: {len(out['cues'])} lines, {out['characters']} characters, from {out['from']}")
+        return 1 if failed else 0
+
     from .knowledge import subtitles  # here: it loads the text recogniser
 
     for meta in _resolve(args.ids, args.all):
@@ -228,17 +249,76 @@ def cmd_subs(args) -> int:
     return 0
 
 
+def cmd_text(args) -> int:
+    """Register an article or pasted text as a source of knowledge cards."""
+    from datetime import date
+
+    from .knowledge import text
+
+    target = args.target
+    try:
+        if target.startswith(("http://", "https://")):
+            title, words = text.page(target)
+            url, origin = args.url or target, None
+        else:
+            title, words = Path(target).stem, Path(target).expanduser().read_text(encoding="utf-8")
+            url, origin = args.url, str(Path(target).expanduser().resolve())
+    except (OSError, ValueError) as e:
+        print(f"failed: {e}")
+        return 1
+    if args.show:
+        print(f"# {args.title or title}")
+        print(words)
+        return 0
+    try:
+        meta, created = text.add(
+            words,
+            title=args.title or title,
+            author=args.author,
+            url=url,
+            origin=origin,
+            published=date.fromisoformat(args.published) if args.published else None,
+            role=args.role,
+            heroes=args.hero,
+        )
+    except ValueError as e:
+        print(f"failed: {e}")
+        return 1
+    n = meta.stages["text"].outputs
+    print(f"{meta.id}  {'added' if created else 'already in library'}  {n['sentences']} sentences, {n['characters']} characters  {meta.title}")
+    return 0
+
+
+def cmd_backup(args) -> int:
+    """Pack the hand-written knowledge (cards, outlines, guides) into one dated file under data/kb_backups."""
+    import tarfile
+    from datetime import datetime
+
+    dest = paths.DATA / "kb_backups"
+    dest.mkdir(parents=True, exist_ok=True)
+    out = dest / f"kb-{datetime.now():%Y%m%d-%H%M%S}.tgz"
+    n = 0
+    with tarfile.open(out, "w:gz") as tar:
+        for folder in (paths.KB / "cards", paths.KB / "playbook"):
+            for f in sorted(folder.rglob("*")) if folder.exists() else []:
+                if f.is_file():
+                    tar.add(f, arcname=str(f.relative_to(paths.ROOT)))
+                    n += 1
+    print(f"{out.relative_to(paths.ROOT)}: {n} files, {out.stat().st_size // 1024} KB")
+    return 0
+
+
 def cmd_script(args) -> int:
     """Print a teaching video's transcript for reading."""
     from .knowledge import cards
 
     for meta in _resolve(args.ids, False):
-        text = cards.script(meta.id)
-        if not text:
+        words = cards.script(meta.id)
+        if not words:
             print(f"{meta.id}: no transcript; run `hok subs {meta.id}` first", file=sys.stderr)
             return 1
         print(f"# {meta.id}  {meta.title}")
-        print(text)
+        print(words)
     return 0
 
 
@@ -331,8 +411,24 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("ids", nargs="*")
     p.add_argument("--all", action="store_true")
     p.add_argument("--fps", type=float, default=4.0, help="readings a second")
-    p.add_argument("--redo", action="store_true", help="recognise the video again instead of using subtitle_ocr.json")
+    p.add_argument("--redo", action="store_true", help="recognise the video again instead of using subtitle_ocr.json; with --captions, replace the transcript there is")
+    p.add_argument("--captions", action="store_true", help="for a video with no burned-in subtitles: make the transcript from the caption file saved beside it (subs.<lang>.vtt)")
+    p.add_argument("--lang", help="with --captions: which caption file (default: the one with the most words)")
     p.set_defaults(fn=cmd_subs)
+
+    p = sub.add_parser("text", help="register an article or pasted text as a source of knowledge cards")
+    p.add_argument("target", help="a text file, or a link to a web page")
+    p.add_argument("--title")
+    p.add_argument("--author")
+    p.add_argument("--url", help="where a text file came from, for the guide's links")
+    p.add_argument("--published", metavar="YYYY-MM-DD", help="when it was published; the game changes, so old advice may not hold")
+    p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam"])
+    p.add_argument("--hero", action="append", help="hero it is about; repeat for several")
+    p.add_argument("--show", action="store_true", help="print the text that would be stored and stop: look at what a web page gave before registering it")
+    p.set_defaults(fn=cmd_text)
+
+    p = sub.add_parser("backup", help="pack kb/cards and kb/playbook into a dated file under data/kb_backups")
+    p.set_defaults(fn=cmd_backup)
 
     p = sub.add_parser("script", help="print a teaching video's transcript for reading")
     p.add_argument("ids", nargs="+")

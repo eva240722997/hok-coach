@@ -161,6 +161,8 @@ def link(e: Evidence) -> str:
         return ""
     if src.type != "url":
         return ""
+    if C.by_line(e.video_id):  # an article has no moments to jump to
+        return src.uri
     t = int(e.t_start_s)
     if "bilibili.com" in src.uri:
         return f"{src.uri}?t={t}"
@@ -200,7 +202,8 @@ def check(doc: dict, found: dict[str, Card]) -> list[str]:
 
 
 def _source(e: Evidence) -> str:
-    where = f"{author(e.video_id)} {int(e.t_start_s // 60)}:{int(e.t_start_s % 60):02d}"
+    at = f"第 {int(e.t_start_s)} 句" if C.by_line(e.video_id) else f"{int(e.t_start_s // 60)}:{int(e.t_start_s % 60):02d}"
+    where = f"{author(e.video_id)} {at}"
     url = link(e)
     return f"[{where}]({url})" if url else where
 
@@ -237,7 +240,10 @@ def render(role: str) -> tuple[str, list[str], dict]:
     out = [f"# {doc['title']}", ""]
     if doc.get("intro"):
         out += [doc["intro"].strip(), ""]
-    out += [f"{len(used)} 张卡片，来自 {len(videos)} 个教学视频。每一条都是教练的原话，点出处可以跳到视频里那一秒。", ""]
+    texts = sum(C.by_line(v) for v in videos)
+    come_from = f"{len(videos) - texts} 个教学视频" + (f"和 {texts} 篇文章" if texts else "")
+    whose = "教练或作者" if texts else "教练"
+    out += [f"{len(used)} 张卡片，来自 {come_from}。每一条都是{whose}的原话，点出处可以跳到视频里那一秒" + ("（文章的出处是第几句）。" if texts else "。"), ""]
     out += ["## 目录", ""]
     for ch in doc["chapters"]:
         out.append(f"- {ch['title']}（{len(ch['points'])} 条）")

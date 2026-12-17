@@ -163,19 +163,22 @@ uv run python -m hok.minimap.layers <id> --sheet 6 --seed 3   # check sheet of r
 uv run python -m hok.minimap.layers --score                   # score against the hand-checked sheets
 ```
 
-## Teaching videos: transcript and cards
+## Teaching videos and articles: transcript and cards
 
 ```sh
 uv run hok get <link> --kind teaching --role mid   # YouTube or Bilibili
 uv run hok subs <id>           # read the burned-in subtitles into transcript.json; --redo recognises again
+uv run hok subs <id> --captions   # a video with no burned-in subtitles: use its caption file
+uv run hok text <file or link> --title ... --author ... --role mid   # an article or pasted text; --show prints what a page gave
+uv run hok backup              # pack kb/cards and kb/playbook into data/kb_backups before changing them
 uv run hok script <id>         # print the transcript for reading
 uv run hok cards               # check every knowledge card against the transcript it quotes
 uv run hok playbook mid --titles   # every card in one line, to write or extend the outline from
 uv run hok playbook mid        # build kb/playbook/mid.md from kb/playbook/mid.outline.txt and the cards
 ```
 
-A card is one piece of advice a coach gave, with the video, the time span and
-his exact words (`docs/CARDS.md`). A playbook is a study guide for one role:
+A card is one piece of advice a coach gave, with the source, the place in it
+and his exact words (`docs/CARDS.md`). A playbook is a study guide for one role:
 an outline orders the cards into chapters and puts cards that make the same
 point side by side; every sentence in it comes from a card, and every card
 links to the second of the video where it was said. Cards and playbooks are

@@ -31,6 +31,7 @@ from pydantic import ValidationError
 
 from .. import library, paths
 from ..schema.knowledge import Card
+from ..schema.video import ID_PREFIX, VideoKind
 from .subtitles import STORE, plain
 
 CARDS = paths.KB / "cards"
@@ -49,8 +50,28 @@ def stamp(t: float) -> str:
     return f"{int(t // 60)}:{t % 60:04.1f}"
 
 
+def by_line(source_id: str) -> bool:
+    """An article: positions in it are sentence numbers, not seconds."""
+    return source_id.startswith(ID_PREFIX[VideoKind.ARTICLE] + "_")
+
+
+def place(source_id: str, t: float) -> str:
+    return f"sentence {int(t)}" if by_line(source_id) else stamp(t)
+
+
 def script(video_id: str) -> str:
-    """The transcript for reading: one line a cue, its start in seconds and as m:ss, a blank line at a pause."""
+    """The transcript for reading: one line a cue, its start in seconds and as m:ss, a blank line at a pause.
+
+    An article: one line a sentence with its number, a blank line between paragraphs.
+    """
+    if by_line(video_id):
+        out, para = [], None
+        for c in cues(video_id) or []:
+            if para is not None and c.get("para") != para:
+                out.append("")
+            out.append(f"{int(c['t0']):5d}  {c['text']}")
+            para = c.get("para")
+        return "\n".join(out)
     out, last = [], None
     for c in cues(video_id) or []:
         if last is not None and c["t0"] - last > PAUSE:
@@ -118,7 +139,7 @@ def load(role: str | None = None, videos: list[str] | None = None) -> tuple[list
         except yaml.YAMLError as e:
             problems.append(f"{p.name}: not YAML: {str(e).splitlines()[0]}")
             continue
-        prefix = p.stem.removeprefix("teach_") + "-"
+        prefix = p.stem.split("_", 1)[-1] + "-"  # teach_1416e89f.yaml and art_1416e89f.yaml: ids 1416e89f-01, ...
         for i, raw in enumerate(doc.get("cards") or []):
             try:
                 card = Card.model_validate(raw)
@@ -178,5 +199,5 @@ def check(cards: list[Card]) -> tuple[list[str], dict]:
             elif score >= ALIKE:
                 tally["character_put_right"] += 1
             else:
-                bad(f"quote not found in {e.video_id} between {stamp(e.t_start_s)} and {stamp(e.t_end_s)} (alike {score:.2f}): {e.quote[:30]}")
+                bad(f"quote not found in {e.video_id} between {place(e.video_id, e.t_start_s)} and {place(e.video_id, e.t_end_s)} (alike {score:.2f}): {e.quote[:30]}")
     return problems, tally

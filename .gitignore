@@ -12,6 +12,7 @@ models/
 data/datasets/
 data/golden/
 data/reports/
+data/kb_backups/
 runs/
 .ruff_cache/
 .DS_Store

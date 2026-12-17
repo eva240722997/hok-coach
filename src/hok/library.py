@@ -161,7 +161,7 @@ def scan_inbox() -> list[tuple[str, VideoMeta | None, str]]:
     from .fetch import FetchError, fetch  # here, because fetch itself builds on this module
 
     rows: list[tuple[str, VideoMeta | None, str]] = []
-    folders = [(INBOX / k.value, k) for k in VideoKind if k is not VideoKind.UNKNOWN]
+    folders = [(INBOX / k.value, k) for k in VideoKind if k not in (VideoKind.UNKNOWN, VideoKind.ARTICLE)]
     folders.append((INBOX, VideoKind.UNKNOWN))
     for folder, kind in folders:
         if not folder.is_dir():

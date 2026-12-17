@@ -1,4 +1,4 @@
-"""One video in the library. `data/videos/<id>/meta.json` is the source of truth."""
+"""One source in the library: a video, or an article. `data/videos/<id>/meta.json` is the source of truth."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ class VideoKind(StrEnum):
     PRO_MATCH = "pro_match"  # tournament broadcast or spectator (OB) view
     PRO_POV = "pro_pov"  # a strong player's own screen, little or no explanation
     MY_GAME = "my_game"  # the user's own recordings, to be reviewed
+    ARTICLE = "article"  # a written guide or pasted text: words only, no picture (`knowledge/text.py`)
     UNKNOWN = "unknown"
 
 
@@ -22,6 +23,7 @@ ID_PREFIX = {
     VideoKind.PRO_MATCH: "match",
     VideoKind.PRO_POV: "pov",
     VideoKind.MY_GAME: "mine",
+    VideoKind.ARTICLE: "art",
     VideoKind.UNKNOWN: "vid",
 }
 
@@ -55,7 +57,7 @@ class VideoMeta(BaseModel):
     title: str
     source: Source
     added_at: datetime
-    probe: Probe
+    probe: Probe | None = None  # None for an article
     role: str | None = None  # jungle / mid / clash / farm / roam, when the video is about one
     heroes: list[str] = Field(default_factory=list)
     author: str | None = None

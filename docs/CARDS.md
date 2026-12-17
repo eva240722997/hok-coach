@@ -1,7 +1,7 @@
-# Writing knowledge cards from a teaching video
+# Writing knowledge cards from a teaching video or an article
 
 A card is one piece of advice a coach gave, written so that a player can act on
-it, with the place in the video where it was said. The schema is
+it, with the place in the source where it was said. The schema is
 `src/hok/schema/knowledge.py`; a finished file to copy the form from is
 `kb/cards/mid/teach_1416e89f.yaml` (local, see "Where cards live").
 
@@ -11,10 +11,20 @@ it, with the place in the video where it was said. The schema is
 uv run hok script <video_id>     # the transcript: start in seconds, m:ss, the line
 ```
 
-The transcript is the subtitles burned into the video, read by text recognition.
-It is the only source. Nothing from general knowledge of the game goes into a
-card: not a reason the coach did not give, not a number, not a hero the coach did
-not name. If the coach gave no reason, `rationale` is `""`.
+The transcript is the only source. Nothing from general knowledge of the game
+goes into a card: not a reason the coach did not give, not a number, not a hero
+the coach did not name. If the coach gave no reason, `rationale` is `""`.
+
+Where a transcript comes from, best first:
+
+| Source | Command | What to expect |
+|---|---|---|
+| Subtitles burned into the video | `uv run hok subs <id>` | The creator's own text, read by text recognition: a wrong character here and there |
+| The video's caption file | `uv run hok subs <id> --captions` | The uploader's captions are as good as subtitles. Automatic captions are speech recognition: names of heroes and game terms are often wrong, and a line whose meaning is not plain is left out |
+| An article or pasted text | `uv run hok text <file or link>` | Exact. One line a sentence, numbered |
+
+A video with neither subtitles nor captions has no transcript yet: speech
+recognition is not built.
 
 The reading has slips: a wrong character here and there, a line read twice, a
 stray character at the end of a line. Where the meaning is still plain, use the
@@ -72,6 +82,11 @@ evidence:
 - `t_end_s`: the start of the line after the last one quoted. When a pause
   follows (a blank line in the script), three seconds after the start of the
   last quoted line instead, so that the span does not run through the silence.
+- An article (`art_...`) has sentence numbers where a video has seconds:
+  `t_start_s` is the number of the first sentence quoted and `t_end_s` the
+  number after the last one quoted (sentences 12 to 14: `12` and `15`). The
+  quote is the sentences as written. `game_time_s` only when the text names a
+  game time.
 - `game_time_s`: when the coach names a game time (四分钟 → 240), that time.
   When the advice is about the moment of the game on screen and the script
   shows the clock there, that clock. Otherwise leave it out: the clock on
@@ -100,7 +115,8 @@ evidence:
 ## Where cards live
 
 ```
-kb/cards/<role>/<video_id>.yaml      role: mid, jungle, farm, clash, all_roles
+kb/cards/<role>/<source_id>.yaml     role: mid, jungle, farm, clash, all_roles
+                                     source_id: teach_1416e89f, art_0c9d2e41; card ids drop the prefix (1416e89f-01)
 
 video: teach_1416e89f
 title: ...

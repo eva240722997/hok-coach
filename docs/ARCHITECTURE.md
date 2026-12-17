@@ -498,7 +498,12 @@ Two kinds of learning, because the two kinds of video teach differently.
    exist. *Built so far: the subtitle reader only (`hok.knowledge.subtitles`,
    `uv run hok subs <id>`, score in section 8). All twenty teaching videos in
    the library carry burned-in subtitles, so speech recognition has not been
-   needed yet.*
+   needed yet. For a video without them, `uv run hok subs <id> --captions`
+   takes the caption file saved at download (the uploader's, or the site's
+   automatic ones). An article or pasted text is a source too
+   (`hok.knowledge.text`, `uv run hok text <file or link>`): it is registered
+   as `art_<hash>`, its transcript is its sentences, numbered, and its cards
+   cite sentence numbers where a video's cite seconds.*
 2. **Chapters.** Split the transcript into topics.
 3. **Grounding.** For each chapter, attach what was on screen: a few keyframes,
    and from perception the game clock, the heroes and the map state. "At this

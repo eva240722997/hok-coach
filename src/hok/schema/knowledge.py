@@ -36,7 +36,10 @@ class CardStatus(StrEnum):
 
 
 class Evidence(BaseModel):
-    video_id: str
+    """Where the source says it. For a video the span is in seconds. For an article
+    (`art_...`) it is in sentence numbers, as `hok script` prints them."""
+
+    video_id: str  # the source: a video, or an article
     t_start_s: float
     t_end_s: float
     quote: str  # the coach's own words, verbatim from the transcript

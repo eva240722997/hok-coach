@@ -196,6 +196,17 @@ def _subtitles(
     return sorted(p.name for p in dest.glob("subs.*.vtt"))
 
 
+def captions(meta: VideoMeta, cookies_from_browser: str | None = None) -> list[str]:
+    """Save the caption files of a video that is in the library already. Returns their names."""
+    if meta.source.type != "url":
+        return []
+    try:
+        info = look(meta.source.uri, cookies_from_browser=cookies_from_browser)
+        return _subtitles(info.get("webpage_url") or meta.source.uri, info, library.video_dir(meta.id), cookies_from_browser)
+    except DownloadError as e:
+        raise FetchError(_explain(e)) from e
+
+
 def fetch(
     url: str,
     kind: VideoKind,

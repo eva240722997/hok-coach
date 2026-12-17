@@ -24,6 +24,11 @@ order and which parts exist.
   `docs/CARDS.md`, and `uv run hok cards` checks every quote against the
   transcript. `uv run hok playbook <name>` builds a study guide from an outline
   and the cards; the outline orders and groups cards and adds no advice.
+- New material for the knowledge base (a video, an article, pasted text) goes
+  through the `hok-kb` skill. A video without burned-in subtitles:
+  `uv run hok subs <id> --captions`. An article: `uv run hok text <file or
+  link>`; its cards cite sentence numbers. `uv run hok backup` before changing
+  `kb/cards/` or `kb/playbook/`: they are not in git.
 - `src/hok/schema/` holds the contracts. `GameState` is what perception produces
   and what the knowledge pipeline and coach consume. Change it deliberately and
   bump `SCHEMA_VERSION`.
@@ -75,4 +80,5 @@ order and which parts exist.
 macOS on Apple Silicon (use MPS for PyTorch). Run everything through `uv run`.
 `uv run pytest -q` and `uv run ruff check src tests` before committing. The
 repository is public: no videos, images, weights, cards or `kb/player.yaml` in it
-(`.gitignore` covers them; check `git status` before each commit).
+(`.gitignore` covers them, and the backups under `data/kb_backups/`; check
+`git status` before each commit).
