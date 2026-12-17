@@ -21,6 +21,11 @@ order and which parts exist.
 - `uv run hok state <id>` (after `hud` and `map`) fuses what they read into one
   `GameState` a second (`state.jsonl`), each built only from readings up to its
   own moment. It reads no picture itself.
+- `uv run hok serve` is the coach's page (`hok.web`, `hok.coach`): a recorded
+  game plays, its state goes by, and every few seconds the model is asked for a
+  call with the states up to that second only. The rules and the role's guide
+  go first in the request and must stay byte-for-byte the same from call to
+  call (the API caches them); anything that changes goes in the user message.
 - Teaching videos are the knowledge base, not test material for the readers:
   `uv run hok subs <id>` reads the burned-in subtitles into `transcript.json`,
   `uv run hok script <id>` prints it, cards are written from it by the rules in

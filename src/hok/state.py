@@ -22,6 +22,7 @@ which of top and bot is the clash lane depends on the side, which no reader repo
 from __future__ import annotations
 
 import json
+import math
 from collections import Counter
 from pathlib import Path
 
@@ -56,10 +57,20 @@ LANE_S = 3.0  # minion dots older than this say nothing about a lane
 NEAR = 0.07  # a hero this close to a tower, camp or pit (fractions of the minimap) is "near" it
 MINION_CONF = 0.6  # the minion reader misses about a third of the dots it should mark
 SAME_KILL_S = 2.0  # the score and the player's own K/D/A change this close together for one kill
+BASE_R = 0.2  # this close to a base's corner of the map is "at the base"
+RIVER_HALF = 0.1  # x + y this close to 1 is the river: it runs corner to corner between the two halves
+TRACK_S = 3.0  # a sighting this recent says where to look for the hero next
+JUMP = 0.15  # further than this from a sighting up to TRACK_S old is a jump: believed once it is seen twice
+CONFIRM = 0.08  # a second sighting this close to the first one after a jump confirms it
 
 
 def _obs(v, conf: float, age: float, src: str) -> Obs:
     return Obs(v=v, conf=round(conf, 2), state=Vis.SEEN if age <= FRESH_S else Vis.INFERRED, age_s=round(age, 1), src=src)
+
+
+def _plain(hero: str) -> str:
+    """A hero's name without the form it is in: 元流之子(辅助) is 元流之子."""
+    return hero.split("(")[0].strip()
 
 
 def _tower(name: str) -> tuple[Team, Lane | None, int]:
@@ -80,6 +91,35 @@ def _zone(x: float, y: float, sites: dict[str, tuple[float, float]]) -> str | No
     return f"{lane[0]}_lane" if lane else None
 
 
+def area(x: float, y: float) -> str:
+    """A coarse name for a place in the player's frame (own base at (0, 0), enemy base at (1, 1)):
+    a base, a half of the river, or the top or bottom side of one team's half. From the shape of
+    the map alone, so it is rough at the edges."""
+    if x * x + y * y <= BASE_R**2:
+        return "own_base"
+    if (1 - x) ** 2 + (1 - y) ** 2 <= BASE_R**2:
+        return "enemy_base"
+    side = "top" if y > x else "bot"
+    d = x + y - 1
+    if abs(d) <= RIVER_HALF:
+        return f"river_{side}"
+    return f"{'own' if d < 0 else 'enemy'}_side_{side}"
+
+
+def sites_pov() -> dict[str, dict]:
+    """Every tower, camp and pit of the minimap in the player's frame, for drawing a state."""
+    from .minimap.layers import SITES  # here: it loads the picture libraries
+
+    return {s.name: {"x": round(s.x, 3), "y": round(1 - s.y, 3), "kind": s.kind} for s in SITES}
+
+
+def lanes_pov() -> dict[str, list[list[float]]]:
+    """The three lanes' paths in the player's frame, own base first, for drawing a state."""
+    from .minimap.layers import LANES  # here: it loads the picture libraries
+
+    return {name: [[round(x, 3), round(1 - y, 3)] for x, y in path] for name, path in LANES.items()}
+
+
 class Fuser:
     """Carries what is known from tick to tick of one match."""
 
@@ -88,8 +128,10 @@ class Fuser:
         self.kinds = kinds or {}  # place -> tower, base, camp, buff, river
         names = [(Team.ALLY, h) for h in roster.get("ally") or []] + [(Team.ENEMY, h) for h in roster.get("enemy") or []]
         self.slots = {(team, hero): i if team is Team.ALLY else 5 + i - len(roster.get("ally") or []) for i, (team, hero) in enumerate(names)}
-        self.me = self.slots.get((Team.ALLY, roster.get("me")))
+        self.by_name = {(team, _plain(hero)): slot for (team, hero), slot in self.slots.items()}
+        self.me = self.by_name.get((Team.ALLY, _plain(roster.get("me") or "")))
         self.seen: dict[int, tuple[float, float, float, float]] = {}  # slot -> (video t, x, y, conf)
+        self.pending: dict[int, tuple[float, float, float, float]] = {}  # a sighting far from the last one, waiting to be seen again
         self.missing: set[int] = set()
         self.site: dict[str, tuple[str, float]] = {}  # last reading of a place and when
         self.run: dict[str, tuple[str, int, float]] = {}  # a place's current run of equal readings: value, length, start (game s)
@@ -110,12 +152,24 @@ class Fuser:
         self.shown = bool(f.get("ok"))
         if not self.shown:
             return
+        marks: dict[int, list[tuple[float, float, float]]] = {}  # the reader can name one hero at several places in a frame
         for h in f.get("heroes") or []:
-            slot = self.me if h["team"] == "self" else self.slots.get((Team(h["team"]), h["hero"]))
+            slot = self.me if h["team"] == "self" else self.by_name.get((Team(h["team"]), _plain(h["hero"])))
             if slot is None:
                 self.unknown += 1
                 continue
-            self.seen[slot] = (t, h["x"], h["y"], min(h.get("conf", 0.5), h.get("hero_conf", 0.5)))
+            marks.setdefault(slot, []).append((h["x"], h["y"], min(h.get("conf", 0.5), h.get("hero_conf", 0.5))))
+        for slot, at in marks.items():
+            last = self.seen.get(slot)
+            tracked = last is not None and t - last[0] <= TRACK_S
+            x, y, conf = min(at, key=lambda m: math.dist(m[:2], last[1:3])) if tracked else max(at, key=lambda m: m[2])
+            if tracked and math.dist((x, y), last[1:3]) > JUMP:  # across the map in a second or two: a recall, or the reader's mistake
+                held = self.pending.get(slot)
+                if not (held and t - held[0] <= TRACK_S and math.dist((x, y), held[1:3]) <= CONFIRM):
+                    self.pending[slot] = (t, x, y, conf)
+                    continue
+            self.pending.pop(slot, None)
+            self.seen[slot] = (t, x, y, conf)
             if slot in self.missing:
                 self.missing.discard(slot)
                 self.event(EventType.ENEMY_SPOTTED, g, t, team=Team.ENEMY, actors=[slot], pos=self.pos(slot), sources=["minimap"])
@@ -337,7 +391,7 @@ def run(video_id: str, every: float = 1.0) -> dict:
     path = library.video_dir(video_id) / STORE
     with path.open("w", encoding="utf-8") as f:
         for s in states:
-            f.write(s.model_dump_json(exclude_defaults=True, exclude_none=True) + "\n")
+            f.write(s.model_dump_json(exclude_defaults=True) + "\n")  # reads back as the same state: a field left out is at its default
     events = Counter(e.type.value for e in found)
     out = {"file": STORE, "states": len(states), "every_s": every, "matches": len({s.match_id for s in states}), "events": dict(events), "bytes": path.stat().st_size}
     library.mark_stage(library.load(video_id), "state", {"every": every}, out)
@@ -355,8 +409,7 @@ def brief(s: GameState) -> dict:
         d: dict = {"hero": h.hero}
         if h.pos.v:
             d["pos"] = [h.pos.v.x, h.pos.v.y]
-            if h.pos.v.zone:
-                d["zone"] = h.pos.v.zone
+            d["zone"] = h.pos.v.zone or area(h.pos.v.x, h.pos.v.y)
             if h.pos.state is not Vis.SEEN:
                 d["unseen_s"] = h.pos.age_s
         else:

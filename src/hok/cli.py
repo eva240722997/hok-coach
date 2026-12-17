@@ -217,6 +217,47 @@ def cmd_map(args) -> int:
     return 0
 
 
+def cmd_coach(args) -> int:
+    """What the coach says at one moment of a recorded game, or what it would be sent."""
+    import json
+
+    from .coach import agent
+
+    for meta in _resolve(args.ids, False):
+        try:
+            game = agent.load(meta.id, args.role)
+        except (FileNotFoundError, ValueError) as e:
+            print(e)
+            return 1
+        i = game.at_game(fetch.parse_time(args.at))
+        if i is None:
+            print(f"{meta.id}: no state at {args.at}")
+            return 1
+        coach = agent.Coach(model=args.model, effort=args.effort)
+        if args.dry:
+            req = coach.request(game, i, [])
+            print(f"model {req['model']}, effort {req['output_config']['effort']}; rules and guide: {len(req['system'][0]['text'])} characters (role {game.role or 'not known'}, hero {game.hero})\n")
+            print(req["messages"][0]["content"])
+            continue
+        out = coach.tick(game, game.states[i]["t"], [])
+        print(json.dumps(out, ensure_ascii=False, indent=1))
+        if out.get("error"):
+            return 1
+    return 0
+
+
+def cmd_serve(args) -> int:
+    """The coach's page in a browser on this machine."""
+    from .web import server
+
+    if not server.port_free(args.port):
+        print(f"port {args.port} is in use by another program; pick another with --port")
+        return 1
+    print(f"http://127.0.0.1:{args.port}  (model {args.model}, effort {args.effort}; Ctrl-C stops it)")
+    server.serve(args.port, args.model, args.effort, open_page=args.open)
+    return 0
+
+
 def cmd_state(args) -> int:
     """Put what the readers wrote together into one game state a tick."""
     from . import state
@@ -230,7 +271,7 @@ def cmd_state(args) -> int:
                 if s is None:
                     print(f"{meta.id}: no state")
                 elif args.full:
-                    print(s.model_dump_json(exclude_defaults=True, exclude_none=True, indent=1))
+                    print(s.model_dump_json(exclude_defaults=True, indent=1))
                 else:
                     print(json.dumps(state.brief(s), ensure_ascii=False, indent=1))
                 continue
@@ -439,6 +480,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--at", metavar="TIME", help="print the state at this game time (6:40) instead of writing the file, in a few lines")
     p.add_argument("--full", action="store_true", help="with --at: every field, with confidence and age")
     p.set_defaults(fn=cmd_state)
+
+    for name, fn, text in (("coach", cmd_coach, "what the coach says at one moment of a game (after state)"), ("serve", cmd_serve, "the coach's page: the game plays, its state streams by, the coach speaks")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--model", default="claude-opus-5-5", help="the Claude model that coaches (default claude-opus-5-5)")
+        p.add_argument("--effort", default="low", choices=["low", "medium", "high", "xhigh", "max"], help="how hard it thinks; low keeps a call inside the tick")
+        p.set_defaults(fn=fn)
+        if name == "coach":
+            p.add_argument("ids", nargs="+")
+            p.add_argument("--at", metavar="TIME", required=True, help="game time, such as 6:40")
+            p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam"], help="the player's role, when the video is not tagged with one")
+            p.add_argument("--dry", action="store_true", help="print what the model would be sent, and do not call it")
+        else:
+            p.add_argument("--port", type=int, default=8791)
+            p.add_argument("--open", action="store_true", help="open the page in the browser")
 
     p = sub.add_parser("subs", help="read a teaching video's burned-in subtitles into transcript.json")
     p.add_argument("ids", nargs="*")

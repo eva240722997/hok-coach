@@ -1,0 +1,94 @@
+from datetime import datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from hok import library
+from hok import state as S
+from hok.coach import agent as A
+from hok.schema.video import Source, StageRecord, VideoKind, VideoMeta
+from hok.web import server
+from test_state import ROSTER, clean, frame, hero
+
+
+class Quiet:
+    """A coach that answers from here and keeps what it was asked."""
+
+    model, effort = "test-model", "low"
+
+    def __init__(self):
+        self.asked = []
+
+    def tick(self, game, t, said):
+        self.asked.append((game.video_id, game.role, t, list(said)))
+        said.append(A.Said(t, f"第{len(self.asked)}句"))
+        return {"t": t, "speak": True, "call": said[-1].call}
+
+    def request(self, game, i, said):
+        return {"model": "test-model", "output_config": {"effort": "low"}, "system": [{"text": "规则和知识库"}], "messages": [{"content": f"战局 {game.states[i]['g']:.0f}，说过 {len(said)} 句"}]}
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    monkeypatch.setattr(library, "VIDEOS", tmp_path)
+    monkeypatch.setattr(A, "guess_role", lambda video_id, hero: "jungle")
+
+    def add(video_id: str, kind: VideoKind, with_state: bool) -> None:
+        (tmp_path / video_id).mkdir()
+        meta = VideoMeta(id=video_id, kind=kind, title=f"对局 {video_id}", source=Source(type="file", uri="x.mp4"), added_at=datetime(2026, 12, 16))
+        meta.stages["roster"] = StageRecord(done_at=datetime(2026, 12, 16), outputs=ROSTER)
+        library.save(meta)
+        (tmp_path / video_id / "source.mp4").write_bytes(bytes(range(256)) * 4)
+        if with_state:
+            fu = S.Fuser(video_id, 1, ROSTER, {}, {})
+            fu.minimap(frame(30, [hero("self", "澜", 0.2, 0.8), hero("enemy", "李信", 0.6, 0.3)]))
+            with (tmp_path / video_id / S.STORE).open("w") as f:
+                for t in range(30, 40):
+                    f.write(fu.state(float(t), clean(t), None, {}).model_dump_json(exclude_defaults=True) + "\n")
+            for name in ("hud.json", "minimap.json"):
+                (tmp_path / video_id / name).write_text("{}")
+
+    add("pov_aaaaaaaa", VideoKind.PRO_POV, True)
+    add("pov_bbbbbbbb", VideoKind.PRO_POV, False)
+    add("teach_cccccccc", VideoKind.TEACHING, False)
+    coach = Quiet()
+    return TestClient(server.create_app(coach)), coach
+
+
+def test_the_page_lists_games_and_says_what_an_unready_one_needs(site):
+    client, _ = site
+    assert "<title>HoK 教练" in client.get("/").text
+    games = client.get("/api/videos").json()
+    assert [(v["id"], v["ready"], v["hero"], v["role"]) for v in games] == [("pov_aaaaaaaa", True, "澜", "jungle"), ("pov_bbbbbbbb", False, "澜", "jungle")]  # the teaching video is not a game
+    assert games[1]["todo"] == ["uv run hok hud pov_bbbbbbbb", "uv run hok map pov_bbbbbbbb", "uv run hok state pov_bbbbbbbb"]
+    assert client.get("/api/coach/status").json()["model"] == "test-model"
+
+
+def test_a_games_states_come_in_the_short_form_with_the_map_to_draw_them_on(site):
+    client, _ = site
+    got = client.get("/api/videos/pov_aaaaaaaa/states").json()
+    assert (got["hero"], got["role"], got["allies"], got["enemies"]) == ("澜", "jungle", ["瑶"], ["米莱狄", "李信"])
+    assert [s["t"] for s in got["states"]] == [float(t) for t in range(30, 40)] and got["states"][0]["g"] == 10.0
+    first = got["states"][0]["s"]
+    assert first["me"]["pos"] == [0.2, 0.2] and first["me"]["zone"] == "mid_lane" and first["enemies"][1]["pos"] == [0.6, 0.7]
+    assert got["sites"]["ally_mid_1"]["kind"] == "tower" and set(got["lanes"]) == {"top", "mid", "bot"}
+    assert client.get("/api/videos/pov_bbbbbbbb/states").status_code == 409  # not put together yet
+    for bad in ("pov_zzzzzzzz", "teach_cccccccc", "..%2F..%2Fetc"):
+        assert client.get(f"/api/videos/{bad}/states").status_code == 404
+
+
+def test_the_video_is_served_in_ranges_and_only_from_the_library(site):
+    client, _ = site
+    part = client.get("/media/pov_aaaaaaaa", headers={"Range": "bytes=10-19"})
+    assert part.status_code == 206 and part.content == bytes(range(10, 20)) and part.headers["content-range"] == "bytes 10-19/1024"
+    assert client.get("/media/teach_cccccccc").status_code == 404 and client.get("/media/nothing").status_code == 404
+
+
+def test_each_page_has_its_own_memory_of_what_the_coach_said(site):
+    client, coach = site
+    ask = lambda session, t, role=None: client.post("/api/coach/tick", json={"session": session, "video_id": "pov_aaaaaaaa", "t": t, "role": role}).json()  # noqa: E731
+    assert ask("one", 31.0)["call"] == "第1句" and ask("one", 36.0)["call"] == "第2句" and ask("two", 36.0, "mid")["call"] == "第3句"
+    assert [(role, t, [x.call for x in said]) for _, role, t, said in coach.asked] == [("jungle", 31.0, []), ("jungle", 36.0, ["第1句"]), ("mid", 36.0, [])]
+    read = client.get("/api/coach/prompt", params={"video_id": "pov_aaaaaaaa", "t": 35.0, "session": "one"}).text
+    assert "战局 15，说过 0 句" in read and "规则和知识库" in read  # what was said at 31 and 36 (the fake keeps video seconds) is not before game second 15
+    assert client.get("/api/coach/prompt", params={"video_id": "pov_aaaaaaaa", "t": 3.0}).status_code == 409

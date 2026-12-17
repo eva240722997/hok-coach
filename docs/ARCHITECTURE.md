@@ -597,8 +597,46 @@ One engine, three ways to use it.
 | Mode | Input | Output | Needs |
 |---|---|---|---|
 | Playbook | Knowledge base | Study guide per role and hero | 6.1 only |
+| Replay | A recorded game and its `state.jsonl` | The calls a live coach would have made, in a page beside the video | Fusion, and a Claude API sign-in |
 | Review | Recording of your game | Timestamped moments: what happened, what the cards say, what pros do, and the two or three habits that cost most | Perception on your footage |
 | Live | Screen during play | Spoken short calls | Review working well first |
+
+**Replay is built** (`hok.coach`, `hok.web`; `uv run hok serve`, then
+http://127.0.0.1:8791). The page plays a recorded game. On the left the state
+of each second goes by as JSON (the short form of `state.jsonl`) under the
+video and a drawing of that state; on the right the coach speaks. Every five
+seconds of video (3 to 30, chosen in the page) the page asks the server for a
+call at that video time, and the server builds what the model is told from the
+states up to that time only: the state, where the player and the enemies were
+five and ten seconds before, and what the coach said in the last two minutes.
+It is the live loop run on a recording, so the calls can be judged against
+what happened next, with no game client involved. `uv run hok coach <id> --at
+6:40` does one call from the command line; `--dry` prints what would be sent.
+
+What the model is given, and what it answers:
+
+- Ahead of everything that changes, and cached by the API from call to call:
+  the coach's rules and the guide of the player's role (`coach.knowledge`), one
+  line a card with its id, title, when, what and why, in the guide's order,
+  without the quotes. Cards about a hero other than the player's are left out.
+  23 000 to 55 000 characters, depending on the role.
+- The answer is JSON held to a schema: what matters most right now, whether to
+  speak, the line to say (20 characters at most), how urgent, and the ids of
+  the cards it rests on. Most ticks should be silence. An id that is not in the
+  guide is dropped and shown as dropped; a call with no card is marked as
+  resting on the state alone. Beside a call the page shows each card's advice
+  and the coach's own words, with the link to the second they were said.
+- It is told what the state does not hold (health, mana, levels, items, who
+  killed whom) and that top and bot are the minimap's, not clash and farm.
+
+Not built: rule triggers (every call goes through the model), retrieval finer
+than role and hero (the whole guide is sent each time), pro cases. The model is
+Claude Opus 5.5 at low effort unless `--model` says otherwise; a request the
+model declines is run again by the API on the model Anthropic recommends
+(`fallbacks: "default"`). What goes to the API is text only: the state and the
+guide. Checked so far against the SDK over a test transport (the request it
+sends, the answers it accepts and refuses); no call has reached the model yet,
+and whether the calls are any good is for the player to judge in the page.
 
 Review finds moments worth discussing by itself: deaths, lost objectives, long
 stretches away from where pros stand at that time, triggers that fired.
@@ -898,8 +936,8 @@ no such problem, and practice or custom matches are the place to try live mode.
 | 2 | Teaching distillation | First playbook for your role from your teaching videos. Built: subtitle reader and transcripts for the twenty teaching videos (`hok subs`), card format and its check (`docs/CARDS.md`, `hok cards`), cards for all twenty videos and a playbook for each of the four roles plus a general one (`hok playbook`). Cards and playbooks are local files (`kb/cards/`, `kb/playbook/`), not in the repository |
 | 3 | Minimap | Ten hero tracks, towers, camps, objectives per game. Started first at the user's request. Built: finding the minimap in a video, hero detection, team and identity, and the layers under the avatars (towers with health state, camps, buffs, river monsters, minion waves: `hok map`), each scored on checked real frames (section 8). Not built: tracking through stacks, broadcast layouts |
 | 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player; the ten heroes; the player's respawn times; cooldowns on the global client. **Stopped here by the user's decision (2026-12-16):** pop-up text, scoreboard details, shop and end screen are not built |
-| 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. Built: `uv run hok state <id>` (`hok.state`) writes `state.jsonl`, one GameState a second, from `hud.json`, `minimap.json`, `timers.json` and the roster; `--at 6:40` prints one in a few lines. A state holds only what was read at its moment or before (an enemy off the map keeps its last place and the age of the sighting; a tower is down after five readings in a row, about 4 s after it fell), except that the clock, score, K/D/A and gold are the readers' cleaned values and the game clock comes from a timeline fitted to the whole video. Checked against the readers' own outputs on the three games that have both readings: the kill events equal the final score and the player's own kills and deaths in all three (36-12, 22-10, 23-23), and the eleven tower falls of one game sit at the reader's own times. Not checked against hand-labelled frames. Lanes and pits are named as the minimap draws them (top, bot): the side, and so which is the clash lane, is not read. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |
-| 6 | Pro cases + review mode | Review report on one of your own games |
+| 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. Built: `uv run hok state <id>` (`hok.state`) writes `state.jsonl`, one GameState a second, from `hud.json`, `minimap.json`, `timers.json` and the roster; `--at 6:40` prints one in a few lines. A state holds only what was read at its moment or before (an enemy off the map keeps its last place and the age of the sighting; a tower is down after five readings in a row, about 4 s after it fell; where the reader names one hero at two places the one beside its last place is taken, and a jump across the map counts once it is seen twice, which removed every there-and-back flicker in the three games and left 22, 87 and 34 jumps of a tracked hero to somewhere other than its base, unexplained), except that the clock, score, K/D/A and gold are the readers' cleaned values and the game clock comes from a timeline fitted to the whole video. Checked against the readers' own outputs on the three games that have both readings: the kill events equal the final score and the player's own kills and deaths in all three (36-12, 22-10, 23-23), and the eleven tower falls of one game sit at the reader's own times. Not checked against hand-labelled frames. Lanes and pits are named as the minimap draws them (top, bot): the side, and so which is the clash lane, is not read. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |
+| 6 | Pro cases + review mode | Review report on one of your own games. Built ahead of it, at the user's request (2026-12-16): the coach in replay mode, section 7 |
 | 7 | Live | Spoken calls in a practice match |
 
 Step 2 comes early on purpose: it gives you something to study after a few
@@ -925,7 +963,8 @@ those parts of the screen; they are a record of what is there, not a plan.
 | Storage | JSON lines, Parquet, DuckDB for queries | |
 | Contracts | Pydantic | `src/hok/schema` |
 | Knowledge base | YAML files in `kb/` | Readable and diffable by hand |
-| Reasoning | Claude API | Section 6.3 |
+| Reasoning | Claude API (`anthropic` SDK), prompt caching, JSON held to a schema | Sections 6.3 and 7 |
+| Coach's page | FastAPI and uvicorn on 127.0.0.1, one HTML file, no build step | `hok.web` |
 | Reference data | Official hero, item and spell lists and avatars (`hok assets`); `kb/heroes.csv` maps them to global-version names | 140 heroes, 115 items, 12 spells, 140 avatars, 32 global icons that differ |
 
 ## 12. Prior art

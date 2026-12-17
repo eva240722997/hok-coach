@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>HoK 教练 · 回放</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0d1016; --panel: #141922; --panel2: #19202b; --line: #242d3a; --text: #dbe2ec; --dim: #8592a5;
+    --accent: #5aa9ff; --ally: #45c486; --enemy: #f0625d; --now: #ff6b5e; --soon: #ffb347; --info: #6fd08c;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; min-width: 0; }
+  header label:first-of-type { flex: 0 1 430px; min-width: 150px; }
+  header label:first-of-type select { flex: 1; min-width: 0; max-width: none; }
+  h1 { font-size: 15px; margin: 0 6px 0 0; white-space: nowrap; }
+  h1 span { color: var(--dim); font-weight: 400; margin-left: 6px; font-size: 12px; }
+  header label { color: var(--dim); font-size: 12px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font: inherit; font-size: 13px; }
+  input[type=checkbox] { accent-color: var(--accent); }
+  .spacer { flex: 1; }
+  .chip { font-size: 12px; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+  #notice { flex: none; padding: 7px 14px; background: #2a2212; color: #f3d38a; border-bottom: 1px solid #4a3b17; font-size: 13px; }
+  #notice code { font-family: var(--mono); background: #00000040; padding: 1px 5px; border-radius: 4px; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(360px, 0.8fr); gap: 10px; padding: 10px; }
+  section { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .panel-head { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--line); flex: none; }
+  .panel-head h2 { font-size: 13px; margin: 0; }
+  .panel-head a { color: var(--accent); font-size: 12px; text-decoration: none; cursor: pointer; }
+  .dim { color: var(--dim); font-size: 12px; }
+  .stage { flex: none; display: flex; gap: 10px; justify-content: center; width: 100%; min-height: 0; aspect-ratio: 25.4 / 9; max-height: 46vh; }  /* a 16:9 video and a square map side by side */
+  video { flex: 0 1 auto; min-width: 0; height: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; border: 1px solid var(--line); }
+  .mapbox { flex: 0 1 auto; min-width: 0; height: 100%; aspect-ratio: 1; position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .mapbox canvas { width: 100%; height: 100%; display: block; }
+  .maplabel { position: absolute; left: 8px; top: 6px; font-size: 11px; color: var(--dim); }
+  .stream { flex: 1; }
+  .rows { flex: 1; overflow-y: auto; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; padding: 4px 0; }
+  .row { display: flex; gap: 8px; padding: 1px 10px; cursor: pointer; border-left: 2px solid transparent; }
+  .row:hover { background: var(--panel2); }
+  .row.sent { border-left-color: var(--accent); background: #5aa9ff10; }
+  .row .clk { color: var(--dim); flex: none; width: 36px; text-align: right; }
+  .row .to { flex: none; color: var(--accent); width: 44px; font-family: -apple-system, "PingFang SC", sans-serif; font-size: 11px; }
+  .row code { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: inherit; }
+  .row.open code { white-space: pre-wrap; word-break: break-all; overflow: visible; }
+  .k { color: #8fb7e8; } .s { color: #b9d48b; } .n { color: #e3b677; } .b { color: #c79bf0; }
+  .now { flex: none; padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--panel2); border-left: 4px solid var(--line); min-height: 104px; }
+  .now.now_ { border-left-color: var(--now); } .now.soon { border-left-color: var(--soon); } .now.info { border-left-color: var(--info); }
+  .now-clock { font-size: 12px; color: var(--dim); height: 18px; }
+  .now-call { font-size: 24px; font-weight: 650; line-height: 1.3; margin: 2px 0 4px; }
+  .now.idle .now-call { color: var(--dim); font-size: 16px; font-weight: 400; }
+  .now.stale .now-call { color: var(--dim); }
+  .now-read { font-size: 12.5px; color: var(--dim); }
+  .feed { flex: 1; overflow-y: auto; padding: 6px 0; }
+  .item { padding: 8px 14px; border-bottom: 1px solid #1c2430; }
+  .item .head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--dim); }
+  .item .clk { font-family: var(--mono); color: var(--text); }
+  .urg { font-size: 11px; padding: 0 7px; border-radius: 999px; color: #10141a; font-weight: 600; }
+  .urg.now_ { background: var(--now); } .urg.soon { background: var(--soon); } .urg.info { background: var(--info); }
+  .item .text { font-size: 16px; font-weight: 600; margin: 2px 0; }
+  .item .read { font-size: 12.5px; color: var(--dim); }
+  .item.quiet { padding: 4px 14px; }
+  .item.quiet .read { display: inline; }
+  .item.err { background: #2a1616; color: #f5b3ae; font-size: 13px; }
+  .only-calls .item.quiet { display: none; }
+  .cards { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .card-chip { font-size: 11.5px; background: transparent; color: var(--accent); border: 1px solid #2c4666; border-radius: 6px; padding: 1px 8px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; }
+  .card-chip:hover { background: #5aa9ff18; }
+  .card-chip.bad { color: var(--dim); border-color: var(--line); cursor: default; text-decoration: line-through; }
+  .card-box { margin-top: 6px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; }
+  .card-box q { color: #cfd8a8; quotes: "「" "」"; }
+  .card-box a { color: var(--accent); }
+  .card-box .by { color: var(--dim); margin-top: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>HoK 教练<span>回放模式</span></h1>
+  <label>对局 <select id="video"></select></label>
+  <label>位置 <select id="role"></select></label>
+  <label>每隔 <select id="every"><option value="3">3 秒</option><option value="5" selected>5 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="30">30 秒</option></select> 问一次</label>
+  <label><input type="checkbox" id="coachOn" checked> 教练</label>
+  <label><input type="checkbox" id="speakOn"> 朗读</label>
+  <span class="spacer"></span>
+  <span id="cost" class="chip" title="按列表价估算，不是账单">花费 $0.000</span>
+  <span id="model" class="chip">…</span>
+</header>
+<div id="notice" hidden></div>
+<main>
+  <section>
+    <div class="stage">
+      <video id="player" controls preload="metadata"></video>
+      <div class="mapbox"><canvas id="map" width="520" height="520"></canvas><div class="maplabel">读到的战局</div></div>
+    </div>
+    <div class="panel stream">
+      <div class="panel-head"><h2>战局 JSON</h2><span id="streamInfo" class="dim">每秒一条，点一行展开</span><span class="spacer"></span><a id="promptLink" target="_blank" rel="noopener">教练这一刻读到的全文</a></div>
+      <div id="stream" class="rows"></div>
+    </div>
+  </section>
+  <section class="panel" id="coach">
+    <div class="panel-head"><h2>教练</h2><span id="coachStats" class="dim"></span><span class="spacer"></span><label class="dim"><input type="checkbox" id="onlyCalls"> 只看提醒</label></div>
+    <div id="now" class="now idle"><div class="now-clock"></div><div class="now-call">选一局对局，按播放开始</div><div class="now-read"></div></div>
+    <div id="feed" class="feed"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const clock = g => `${Math.floor(g / 60)}:${String(Math.floor(g % 60)).padStart(2, "0")}`;
+const URG = { now: "立刻", soon: "马上", info: "留意" };
+const MAX_ROWS = 400;
+const st = { status: null, videos: [], game: null, times: [], idx: -1, lastTick: null, busy: false, session: "", last: null,
+             stats: { calls: 0, quiet: 0, skipped: 0, latency: 0, answered: 0, cost: 0, read: 0, fresh: 0 } };
+const video = $("player");
+
+function hl(json) {
+  return json.replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?)|([&<>])/g, (m, s, colon, kw, num, sp) => {
+    if (sp) return esc(sp);
+    if (s) return `<span class="${colon ? "k" : "s"}">${esc(s)}</span>${colon || ""}`;
+    return kw ? `<span class="b">${kw}</span>` : `<span class="n">${num}</span>`;
+  });
+}
+
+function pretty(v, pad = "") {  // indented, with a list of plain values kept on its line
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  const flat = JSON.stringify(v);
+  if (Array.isArray(v)) {
+    if (v.every(x => x === null || typeof x !== "object")) return flat.replace(/,/g, ", ");
+    return "[\n" + v.map(x => pad + "  " + pretty(x, pad + "  ")).join(",\n") + "\n" + pad + "]";
+  }
+  if (flat.length <= 70 && pad) return flat.replace(/([,:])/g, "$1 ");
+  return "{\n" + Object.entries(v).map(([k, x]) => `${pad}  ${JSON.stringify(k)}: ${pretty(x, pad + "  ")}`).join(",\n") + "\n" + pad + "}";
+}
+
+function notice(html) { $("notice").hidden = !html; $("notice").innerHTML = html || ""; }
+
+async function init() {
+  st.status = await (await fetch("/api/coach/status")).json();
+  st.videos = await (await fetch("/api/videos")).json();
+  $("model").textContent = `${st.status.model} · ${st.status.effort}`;
+  $("role").innerHTML = `<option value="">没选</option>` + Object.entries(st.status.roles).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+  $("video").innerHTML = st.videos.map(v => `<option value="${v.id}" ${v.ready ? "" : "disabled"}>${esc(v.hero || "?")} · ${esc(v.title.slice(0, 44))}${v.ready ? "" : "（还没处理）"}</option>`).join("");
+  $("every").value = localStorage.getItem("hok.every") || String(st.status.every_s);
+  $("speakOn").checked = localStorage.getItem("hok.speak") === "1";
+  $("onlyCalls").checked = localStorage.getItem("hok.onlyCalls") === "1";
+  $("coach").classList.toggle("only-calls", $("onlyCalls").checked);
+  const ready = st.videos.filter(v => v.ready);
+  if (!st.status.credentials) notice(`还没有 Claude API 的登录，教练一栏会报错（左边的战局不受影响）。在终端运行 <code>ant auth login</code>（没有 ant 先 <code>brew install anthropics/tap/ant</code>），或者设置 <code>ANTHROPIC_API_KEY</code>，然后重启 <code>hok serve</code>。`);
+  if (!ready.length) { notice(`库里还没有处理好的对局。先运行：<code>${esc((st.videos[0] || { todo: ["uv run hok get <链接> --kind my_game"] }).todo.join(" && "))}</code>`); return; }
+  const want = localStorage.getItem("hok.video");
+  $("video").value = (ready.find(v => v.id === want) || ready[0]).id;
+  await loadVideo();
+}
+
+async function loadVideo(keepTime) {
+  const id = $("video").value, v = st.videos.find(x => x.id === id);
+  if (!v) return;
+  localStorage.setItem("hok.video", id);
+  if (!keepTime) $("role").value = localStorage.getItem("hok.role." + id) ?? (v.role || "");
+  const role = $("role").value;
+  const r = await fetch(`/api/videos/${id}/states` + (role ? `?role=${role}` : ""));
+  if (!r.ok) { notice(esc((await r.json()).detail || "读不出这局的战局")); return; }
+  st.game = await r.json();
+  st.times = st.game.states.map(s => s.t);
+  st.idx = -1; st.lastTick = null; st.last = null; st.session = crypto.randomUUID();
+  Object.keys(st.stats).forEach(k => st.stats[k] = 0);
+  $("stream").innerHTML = ""; $("feed").innerHTML = "";
+  setNow(null);
+  showStats();
+  if (!keepTime) { video.src = `/media/${id}`; video.currentTime = Math.max(0, st.times[0] - 2); }
+  drawMap(null);
+}
+
+function indexAt(t) {  // the last state at or before t
+  let lo = 0, hi = st.times.length - 1, got = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (st.times[mid] <= t) { got = mid; lo = mid + 1; } else hi = mid - 1; }
+  return got;
+}
+
+function pushRow(i) {
+  const s = st.game.states[i], box = $("stream");
+  const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const row = document.createElement("div");
+  row.className = "row"; row.dataset.i = i;
+  row.innerHTML = `<span class="clk">${clock(s.g)}</span><span class="to"></span><code>${hl(JSON.stringify(s.s))}</code>`;
+  row.onclick = () => { const open = row.classList.toggle("open"); row.querySelector("code").innerHTML = hl(open ? pretty(s.s) : JSON.stringify(s.s)); };
+  box.appendChild(row);
+  while (box.children.length > MAX_ROWS) box.firstChild.remove();
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+
+function loop() {
+  if (!st.game) return;
+  const t = video.currentTime, i = indexAt(t);
+  if (i !== st.idx) {
+    if (i > st.idx && i - st.idx <= 6) { for (let k = st.idx + 1; k <= i; k++) pushRow(k); }
+    else { $("stream").innerHTML = ""; if (i >= 0) pushRow(i); st.lastTick = null; }  // a jump: start the stream again from here
+    st.idx = i;
+    drawMap(i >= 0 ? st.game.states[i].s : null);
+    $("promptLink").href = `/api/coach/prompt?video_id=${st.game.id}&t=${t.toFixed(1)}&session=${st.session}` + ($("role").value ? `&role=${$("role").value}` : "");
+    if (st.last) $("now").classList.toggle("stale", i >= 0 && st.game.states[i].g - st.last.g > 20);
+  }
+  const every = Number($("every").value);
+  if (i >= 0 && $("coachOn").checked && !video.paused && !video.ended && (st.lastTick === null || t - st.lastTick >= every || t < st.lastTick)) {
+    if (st.busy) { if (st.lastTick !== null && t - st.lastTick >= 2 * every) { st.stats.skipped++; st.lastTick = t; showStats(); } }
+    else ask(i, t);
+  }
+}
+
+async function ask(i, t) {
+  st.busy = true; st.lastTick = t;
+  const row = $("stream").querySelector(`[data-i="${i}"]`);
+  if (row) { row.classList.add("sent"); row.querySelector(".to").textContent = "→ 教练"; }
+  const session = st.session;
+  let r;
+  try {
+    r = await (await fetch("/api/coach/tick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, video_id: st.game.id, t, role: $("role").value || null }) })).json();
+  } catch (e) { r = { error: "page", message: "连不上本地服务（hok serve 还开着吗？）", g: st.game.states[i].g, clock: clock(st.game.states[i].g) }; }
+  st.busy = false;
+  if (session !== st.session) return;  // another game was loaded meanwhile
+  show(r);
+}
+
+function show(r) {
+  const feed = $("feed"), el = document.createElement("div");
+  if (r.error) {
+    el.className = "item err";
+    el.innerHTML = `<span class="clk">${esc(r.clock || "")}</span> ${esc(r.message || r.error)}`;
+    if (["auth", "credits", "page"].includes(r.error)) { $("coachOn").checked = false; el.innerHTML += "<br>教练已暂停，解决后重新勾上「教练」。"; }
+  } else {
+    const s = st.stats, u = r.usage || {};
+    s.answered++; s.latency += r.latency_s || 0; s.cost += r.cost_usd || 0; s.read += u.cache_read || 0; s.fresh += (u.input || 0) + (u.cache_write || 0);
+    const meta = `${(r.latency_s || 0).toFixed(1)} 秒`;
+    if (r.speak) {
+      s.calls++;
+      const u_ = r.urgency === "now" ? "now_" : r.urgency;
+      el.className = "item";
+      el.innerHTML = `<div class="head"><span class="clk">${esc(r.clock)}</span><span class="urg ${u_}">${URG[r.urgency] || ""}</span><span>${meta}</span></div><div class="text">${esc(r.call)}</div><div class="read">${esc(r.read)}</div>`;
+      const cards = document.createElement("div"); cards.className = "cards";
+      for (const c of r.cards || []) {
+        const b = document.createElement("button"); b.className = "card-chip"; b.textContent = "依据：" + c.title; b.title = c.id;
+        b.onclick = () => {
+          const old = el.querySelector(`.card-box[data-id="${c.id}"]`);
+          if (old) { old.remove(); return; }
+          const box = document.createElement("div"); box.className = "card-box"; box.dataset.id = c.id;
+          box.innerHTML = `<div>${esc(c.advice)}</div>` + (c.quote ? `<div class="by">教练原话：<q>${esc(c.quote)}</q></div>` : "") + `<div class="by">${esc(c.by)} · ${esc(c.id)}` + (c.link ? ` · <a href="${esc(c.link)}" target="_blank" rel="noopener">跳到视频里这句话</a>` : "") + `</div>`;
+          el.appendChild(box);
+        };
+        cards.appendChild(b);
+      }
+      for (const id of r.unknown_cards || []) { const b = document.createElement("span"); b.className = "card-chip bad"; b.textContent = id; b.title = "知识库里没有这个编号，已去掉"; cards.appendChild(b); }
+      if (!(r.cards || []).length && !(r.unknown_cards || []).length) { const b = document.createElement("span"); b.className = "dim"; b.textContent = "只凭战局，没有引用知识库"; cards.appendChild(b); }
+      el.appendChild(cards);
+      setNow(r);
+      if ($("speakOn").checked && "speechSynthesis" in window) { const say = new SpeechSynthesisUtterance(r.call); say.lang = "zh-CN"; say.rate = 1.15; speechSynthesis.cancel(); speechSynthesis.speak(say); }
+    } else {
+      s.quiet++;
+      el.className = "item quiet";
+      el.innerHTML = `<span class="head"><span class="clk">${esc(r.clock)}</span> 不提醒 · ${meta}</span> <span class="read">· ${esc(r.read)}</span>`;
+    }
+  }
+  feed.prepend(el);
+  while (feed.children.length > 300) feed.lastChild.remove();
+  showStats();
+}
+
+function setNow(r) {
+  st.last = r;
+  const box = $("now");
+  box.className = "now " + (r ? (r.urgency === "now" ? "now_" : r.urgency) : "idle");
+  box.querySelector(".now-clock").textContent = r ? `${r.clock} · ${URG[r.urgency] || ""}` : "";
+  box.querySelector(".now-call").textContent = r ? r.call : "按播放开始，教练每隔几秒看一次战局";
+  box.querySelector(".now-read").textContent = r ? r.read : "";
+}
+
+function showStats() {
+  const s = st.stats;
+  $("coachStats").textContent = s.answered ? `提醒 ${s.calls} 句 · 沉默 ${s.quiet} 次 · 平均 ${(s.latency / s.answered).toFixed(1)} 秒` + (s.skipped ? ` · 来不及问 ${s.skipped} 次` : "") : "";
+  $("cost").textContent = `花费 $${s.cost.toFixed(3)}` + (s.read + s.fresh ? ` · 缓存 ${Math.round(100 * s.read / (s.read + s.fresh))}%` : "");
+}
+
+function drawMap(s) {
+  const c = $("map"), g = c.getContext("2d"), W = c.width, pad = 26;
+  const P = (x, y) => [pad + x * (W - 2 * pad), pad + (1 - y) * (W - 2 * pad)];
+  g.clearRect(0, 0, W, W);
+  g.fillStyle = "#10151d"; g.fillRect(0, 0, W, W);
+  if (!st.game) return;
+  g.lineWidth = 10; g.strokeStyle = "#1b2430"; g.lineJoin = "round";
+  for (const path of Object.values(st.game.lanes)) { g.beginPath(); path.forEach(([x, y], k) => { const [px, py] = P(x, y); k ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke(); }
+  g.lineWidth = 6; g.strokeStyle = "#16283a"; g.beginPath(); g.moveTo(...P(0.1, 0.9)); g.lineTo(...P(0.9, 0.1)); g.stroke();
+  if (!s) { g.fillStyle = "#8592a5"; g.font = "22px sans-serif"; g.textAlign = "center"; g.fillText("对局还没开始", W / 2, W / 2); return; }
+  const down = new Set(s.towers_down || []), low = new Set(s.towers_low || []), up = new Set(s.camps_up || []);
+  for (const [name, site] of Object.entries(st.game.sites)) {
+    const [x, y] = P(site.x, site.y), team = name.startsWith("ally") ? "#45c486" : name.startsWith("enemy") ? "#f0625d" : "#b08cf0";
+    g.lineWidth = 2;
+    if (site.kind === "tower" || site.kind === "base") {
+      const r = site.kind === "base" ? 11 : 7;
+      if (down.has(name)) { g.strokeStyle = "#3a4656"; g.strokeRect(x - r, y - r, 2 * r, 2 * r); }
+      else { g.fillStyle = team; g.fillRect(x - r, y - r, 2 * r, 2 * r); if (low.has(name)) { g.strokeStyle = "#ffb347"; g.lineWidth = 3; g.strokeRect(x - r - 3, y - r - 3, 2 * r + 6, 2 * r + 6); } }
+    } else if (site.kind === "river") {
+      const alive = Object.entries(s.river || {}).some(([k, v]) => k.startsWith(name) && v === "alive");
+      g.beginPath(); g.arc(x, y, 9, 0, 7); alive ? (g.fillStyle = "#b08cf0", g.fill()) : (g.strokeStyle = "#4a3f66", g.stroke());
+    } else {
+      g.beginPath(); g.arc(x, y, site.kind === "buff" ? 6 : 4, 0, 7);
+      up.has(name) ? (g.fillStyle = "#d9c26a", g.fill()) : (g.strokeStyle = "#3a4656", g.stroke());
+    }
+  }
+  const heroes = [...(s.enemies || []).map(h => [h, "#f0625d", false]), ...(s.allies || []).map(h => [h, "#45c486", false]), ...(s.me ? [[s.me, "#45c486", true]] : [])];
+  g.font = "bold 17px -apple-system, 'PingFang SC', sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (const [h, color, me] of heroes) {
+    if (!h.pos) continue;
+    const [x, y] = P(h.pos[0], h.pos[1]), old = h.unseen_s !== undefined;
+    g.globalAlpha = old ? 0.38 : 1;
+    g.beginPath(); g.arc(x, y, 15, 0, 7); g.fillStyle = color; g.fill();
+    g.lineWidth = me ? 4 : 2; g.strokeStyle = me ? "#ffffff" : "#0d1016"; g.setLineDash(old ? [5, 4] : []); g.stroke(); g.setLineDash([]);
+    g.fillStyle = "#0d1016"; g.fillText(h.hero.slice(0, 1), x, y + 1);
+    g.globalAlpha = 1;
+    if (old) { g.fillStyle = "#8592a5"; g.font = "12px sans-serif"; g.fillText(`${Math.round(h.unseen_s)}s`, x, y + 25); g.font = "bold 17px -apple-system, 'PingFang SC', sans-serif"; }
+  }
+  g.fillStyle = "#8592a5"; g.font = "13px sans-serif"; g.textAlign = "right";
+  g.fillText(`${s.game_time}  ${s.score.ally ?? "?"} : ${s.score.enemy ?? "?"}`, W - 10, 16);
+}
+
+$("video").onchange = () => loadVideo();
+$("role").onchange = () => { localStorage.setItem("hok.role." + $("video").value, $("role").value); loadVideo(true); };
+$("every").onchange = () => localStorage.setItem("hok.every", $("every").value);
+$("speakOn").onchange = () => { localStorage.setItem("hok.speak", $("speakOn").checked ? "1" : "0"); if (!$("speakOn").checked && "speechSynthesis" in window) speechSynthesis.cancel(); };
+$("onlyCalls").onchange = () => { localStorage.setItem("hok.onlyCalls", $("onlyCalls").checked ? "1" : "0"); $("coach").classList.toggle("only-calls", $("onlyCalls").checked); };
+setInterval(loop, 200);
+init();
+</script>
+</body>
+</html>

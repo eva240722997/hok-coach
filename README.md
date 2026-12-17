@@ -175,6 +175,21 @@ each of the ten heroes is or was last seen and how long ago, towers, camps,
 river monsters, minion fronts, the score, the player's K/D/A, gold, respawn and
 cooldowns, and the events of the last minute.
 
+## The coach, on a recorded game
+
+```sh
+uv run hok serve --open          # http://127.0.0.1:8791; --model and --effort choose the Claude model
+uv run hok coach <id> --at 6:40  # one call from the command line; --dry prints what would be sent
+```
+
+The page plays a game that has a `state.jsonl`. Left: the video, a drawing of
+the state, and the state of each second as JSON. Right: the coach, asked every
+five seconds with the states up to that second and nothing later, answering
+with one short line or with silence, and naming the knowledge cards the line
+rests on. It needs a Claude API sign-in (`ant auth login`, or
+`ANTHROPIC_API_KEY`); the state and the role's guide are sent as text, the
+video is not.
+
 ## Teaching videos and articles: transcript and cards
 
 ```sh

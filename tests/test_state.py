@@ -49,6 +49,35 @@ def test_an_enemy_keeps_its_last_place_with_its_age_and_is_reported_missing_once
     assert [e.type for e in s.recent_events] == [EventType.ENEMY_MISSING, EventType.ENEMY_SPOTTED] and "enemies_missing" not in s.derived
 
 
+def test_one_place_a_hero_and_a_jump_across_the_map_only_when_seen_twice():
+    fu = fuser()
+    where = lambda: (fu.seen[0][1], fu.seen[0][2])  # noqa: E731
+    fu.minimap(frame(30, [hero("self", "澜", 0.20, 0.80)]))
+    fu.minimap(frame(31, [hero("self", "澜", 0.95, 0.10), hero("self", "澜", 0.22, 0.80)]))  # named at two places: the one beside where it was
+    assert where() == (0.22, 0.80)
+    fu.minimap(frame(32, [hero("self", "澜", 0.95, 0.10)]))  # across the map in a second, once: not believed
+    assert where() == (0.22, 0.80) and fu.seen[0][0] == 31
+    fu.minimap(frame(33, [hero("self", "澜", 0.24, 0.80)]))
+    assert where() == (0.24, 0.80)
+    fu.minimap(frame(34, [hero("self", "澜", 0.10, 0.90)]))  # a recall: the same far place twice
+    fu.minimap(frame(35, [hero("self", "澜", 0.10, 0.91)]))
+    assert where() == (0.10, 0.91)
+    fu.minimap(frame(50, [hero("self", "澜", 0.60, 0.30)]))  # after a while off the map it can be anywhere
+    assert where() == (0.60, 0.30)
+
+
+def test_a_hero_in_one_of_its_forms_is_the_hero_of_the_roster():
+    fu = S.Fuser("v", 1, {"ally": ["元流之子", "瑶"], "enemy": ["李信"], "me": "瑶"}, SITES, KINDS)
+    fu.minimap(frame(30, [hero("ally", "元流之子(辅助)", 0.3, 0.3), hero("ally", "元流之子(法师)", 0.31, 0.3)]))
+    assert 0 in fu.seen and fu.unknown == 0
+
+
+def test_places_have_a_coarse_name_from_the_shape_of_the_map():
+    assert [S.area(*p) for p in ((0.05, 0.1), (0.95, 0.9), (0.3, 0.75), (0.75, 0.3), (0.2, 0.5), (0.5, 0.2), (0.5, 0.8), (0.8, 0.5))] == [
+        "own_base", "enemy_base", "river_top", "river_bot", "own_side_top", "own_side_bot", "enemy_side_top", "enemy_side_bot",
+    ]  # fmt: skip
+
+
 def test_a_tower_falls_after_five_down_readings_in_a_row_not_after_one():
     fu = fuser()
     readings = ["up", "down", "up", "low", None, "down", "down", "down", "down"]
