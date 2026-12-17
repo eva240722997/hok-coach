@@ -3,6 +3,7 @@
     uv run hok coach <video_id> --at 6:40          # what the coach says at that game time
     uv run hok coach <video_id> --at 6:40 --dry    # what it would be sent, without calling the model
     uv run hok coach <video_id> --at 0:10 --brief  # with the briefing of the stage that moment is in
+    uv run hok coach <video_id> --at 6:40 --mode gold  # 极速刷钱: every call is about making gold fastest
 
 Every few seconds the coach is given every state since it was last asked, a line a
 second (the short form `hok state --at` prints), so that it reads a stretch of the game
@@ -15,6 +16,11 @@ do about it is not said. And the coach teaches as well as warns: a game is cut i
 stretches the guides themselves cut it into (`STAGES`), and as each begins the coach
 writes a briefing of how the player's hero and role play it, every point resting on a
 card.
+
+A mode (`MODES`) is what the player wants out of the game. The standard one coaches the
+game as the guides teach it. 极速刷钱 (`gold`) puts one thing first, gold a minute against
+a target of `GOLD_TARGET`: it adds a section to the rules, and each question opens with
+where the player's income stands against the target.
 
 What it knows about the game is the guide of the player's role (`coach.knowledge`), sent
 ahead of everything that changes so the model's prompt cache holds it from call to call.
@@ -50,6 +56,7 @@ MEMORY_S = 120.0  # how far back the coach is told what it said
 MEMORY_N = 8
 BRIEF_LEAD_S = 8.0  # a stage's briefing is asked for this long before the stage begins, to be on screen when it does
 BRIEF_MAX = 6  # points in a briefing
+GOLD_TARGET = 1000  # gold a minute the 极速刷钱 mode holds the player to (the user's figure; the jungler of the first sample game ended at 999)
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 WITH_FALLBACK = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}  # models whose declined requests the API can re-run on another
 PRICE = {  # $ per million tokens: input, output, cache read, cache write. List prices (OpenAI's as read 2026-12-16, Anthropic's as of 2026-11-03), for the estimate shown beside a call
@@ -129,15 +136,15 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - lead：kills 是人头差，towers 是推塔差，大于 0 是我方领先，小于 0 是落后。
 - alive_count：现在场上几打几。
 - 每个英雄的 died：这一局已经阵亡了几次（没有这一项就是还没阵亡过）。敌方死得多的是突破口；我方死得多的队友发育差，别指望他单独守线或者先手。敌方的次数是按头像认的，差一两次是正常的。
-- 玩家自己的 kda 是 [击杀, 死亡, 助攻]，gold 是手上没花的金币。
+- 玩家自己的 kda 是 [击杀, 死亡, 助攻]，gold 是手上没花的金币。earned 是他开局到现在一共赚的金币（含出门带的 300），gold_per_min 是全局平均每分钟赚多少，gold_last_min 是最近一分钟赚的；这三项是从屏幕上金币数的涨幅算出来的，买装备不会让它们变小。
 - 人头和塔都领先、场上人数又多，是顺风：可以压线、进对面野区、开龙、逼团。落后或者人数少，是逆风：守塔清线、不接正面团、等队友复活、换资源。知识库里顺风逆风各有卡片，按现在是哪一种来挑。
-- 双方的经济（金币总数）、每个人的等级和装备不在战局里：屏幕上平时不显示，只有打开经济面板才有，现在没有读。所以不要说“经济领先多少”，强弱只能按人头、塔和阵亡次数来估。
+- 队友和敌人的经济、每个人的等级和装备不在战局里：屏幕上平时不显示，只有打开经济面板才有，现在没有读。所以不要说“经济领先多少”，双方强弱只能按人头、塔和阵亡次数来估。玩家自己赚了多少是知道的（earned）。
 
 # 战局里没有的东西
 
 下面这些你都不知道，不要假设：
 
-- 任何人的血量、蓝量、等级、装备、技能有没有好，双方的经济
+- 任何人的血量、蓝量、等级、装备、技能有没有好，队友和敌人的经济
 - 谁杀了谁（只知道哪一方拿了人头，以及是不是玩家自己）
 - 草丛里、视野外发生的事
 - 谁和谁对线：看谁和玩家站在同一条路上。还没人露面的时候可以按英雄常打的位置估，话里要留余地。
@@ -190,9 +197,78 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 
 用给定的 JSON 格式回答。不提醒时 fact 和 call 都是空字符串。
 
-# 知识库
+"""
+
+KB_HEAD = "# 知识库\n\n"  # the guide follows it; a mode's own section of the rules goes ahead of it
+
+GOLD_RULES = f"""# 这一局的模式：极速刷钱
+
+这一局玩家只要一件事：经济。目标是全局平均每分钟 {GOLD_TARGET} 金币。这个模式下，赚钱排在所有别的考虑前面：每一句提醒、每一条阶段讲解，都要回答同一个问题：接下来这十几秒，去哪里、打什么，钱来得最快。上面各节照旧有效（怎么说、依据什么、战局怎么读），“什么时候开口”和“判断双方强弱”按这一节来用。
+
+钱的读数：
+
+- me.earned、me.gold_per_min、me.gold_last_min 见上面“判断双方强弱”一节。
+- 输入开头有一行“刷钱进度”：按每分钟 {GOLD_TARGET} 现在该有多少、实际多少、差多少，最近一分钟赚了多少。
+- 全局平均在开局几分钟天然偏低。参考一局录像：一个打野全场平均每分钟 999，他的累计经济是 1:00 650、2:00 1560、3:00 2650、4:00 3750、6:00 5700、8:00 7830、10:00 10070，全局平均到 10:00 才过 1000。所以前四分钟主要看 gold_last_min 有没有到 {GOLD_TARGET} 左右，之后两个数都看。
+- gold_last_min 明显低于 {GOLD_TARGET}，就是这一分钟有空转：走路太多、等刷新、阵亡、站在没有钱的地方。从这几秒的战局里看是哪一种，在 call 里给出下一处去哪。
+
+钱从哪来，都在战局里：
+
+- 兵线（lanes）：哪条路有兵、front 在哪。离他近、没有队友在收的兵线，就是该去吃的钱。
+- 野怪和 buff（camps_up、camps_back_in_s）：在场的马上能打；有倒计时的，算好路程提前走过去，刷新就打。
+- 小龙、大龙、塔（river、towers_low）和人头：能稳拿的时候是大钱；要等很久、要赌的时候不算。
+
+怎么决定：
+
+- 不停手。他快清完手上这一处的时候，就说下一处去哪，让他不用停下来想。
+- 挑下一处：先比远近和现在在不在场；差不多的时候，挑之后还能顺路接上别处的那条路线，不要来回折返。
+- 抢刷新：十来秒内要刷新的野怪和 buff、快到线的兵，提前叫他过去，不要等刷新了才动身。
+- 不做不赚钱的事：不为了帮队友、占视野、逼团跑远路；没把握的人头不追；团战只有离得近、打赢了能换到塔、龙或者人头的时候才去。
+- 不要死。阵亡期间只有每秒 3 金币左右的自然增长（三局录像里量出来的），不到目标速度的五分之一，还要丢掉这段时间的兵线和野怪。附近敌人比队友多，或者他在对面半场而有敌人看不见（unseen_s）时，叫他换一处刷，不要赌。逆风刷自己半场和靠近自己塔的兵线，顺风才进对面野区。
+- 知识库里讲刷野路线、清线、吃线、资源节奏和运营的卡片优先用。讲开团、保人、视野的卡片，只在关系到会不会死、资源拿不拿得到的时候用。
+
+怎么说：
+
+- call 说去哪、打什么：“清完去打蓝 buff”“下一波兵到了，回中路吃线”“红 buff 8 秒刷新，现在过去”。
+- 他正在该刷的地方刷着、下一步也已经说过，就 speak=false。
+- read 里写现在的刷钱进度和这一句的理由，比如“最近一分钟 620，低于目标：这一分钟在河道站了十几秒”。
+- 写阶段讲解时，brief 写这个阶段的刷钱路线：先打什么后打什么、几分几秒该到哪、哪些钱不要漏、什么情况会丢钱。每一条仍然要有卡片依据。missing 里写知识库没讲的刷钱问题，比如这个英雄的刷野顺序、清线的技能用法。
 
 """
+
+
+@dataclass(frozen=True)
+class Mode:
+    """What the player wants out of the game: a name for the page's menu, a section of the rules of its own, and a target when it has one."""
+
+    key: str
+    name: str
+    rules: str = ""
+    gold_per_min: int | None = None  # the income the player is held to; each question then opens with where he stands against it
+
+
+MODES = {m.key: m for m in (Mode("coach", "标准"), Mode("gold", "极速刷钱", GOLD_RULES, GOLD_TARGET))}
+STANDARD = MODES["coach"]
+
+
+def mode_of(key: str | None) -> Mode:
+    """The mode of that key; the standard one for no key or an unknown one."""
+    return MODES.get(key or "", STANDARD)
+
+
+def progress(me: dict, g: float, target: int) -> str:
+    """Where the player's income stands against `target` gold a minute at game time `g`, as the coach is told it."""
+    earned = me.get("earned")
+    if earned is None:
+        return f"刷钱进度（目标每分钟 {target}）：这一刻没有读到玩家赚了多少。"
+    owed = round(target * g / 60)
+    line = f"刷钱进度（目标每分钟 {target}）：现在 {clock(g)}，累计 {earned}"
+    if me.get("gold_per_min") is not None:
+        line += f"，全局平均每分钟 {me['gold_per_min']}"
+    line += f"；按目标该有 {owed}，{'领先' if earned >= owed else '落后'} {abs(earned - owed)}"
+    if me.get("gold_last_min") is not None:
+        line += f"；最近一分钟赚了 {me['gold_last_min']}"
+    return line + "。"
 
 
 def provider(model: str) -> str:
@@ -322,8 +398,8 @@ def load(video_id: str, role: str | None = None) -> Game:
     return Game(video_id, role or guess_role(video_id, hero), hero, [h["hero"] for h in first["allies"]], [h["hero"] for h in first["enemies"]], states)
 
 
-def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None) -> str:
-    """What the coach is told at state `i`: the match, the stage and what it said lately, and every state after video time `since_t` up to this one (by default the last `EVERY_S`). Nothing from later. With `brief`, the request for that stage's briefing."""
+def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None, mode: Mode = STANDARD) -> str:
+    """What the coach is told at state `i`: the match, the stage and what it said lately, and every state after video time `since_t` up to this one (by default the last `EVERY_S`). Nothing from later. With `brief`, the request for that stage's briefing. In a mode with a target, where the player's income stands against it."""
     now = game.states[i]
     g = now["g"]
     first = game.since(i, now["t"] - EVERY_S if since_t is None else since_t)
@@ -333,6 +409,8 @@ def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, bri
     if named:
         river = {v["pit"]: k for k, v in (now["s"].get("river") or {}).items()}
         lines.append(f"这一局上路是{named['top']}，下路是{named['bot']}" + "".join(f"，{river[pit]}在{where}" for pit, where in (("river_top", "上河道"), ("river_bot", "下河道")) if pit in river) + "。")
+    if mode.gold_per_min:
+        lines += ["", f"模式：{mode.name}。" + progress(now["s"].get("me") or {}, g, mode.gold_per_min)]
     stage = stage_at(g)
     told = next((x for x in reversed(said) if x.stage == stage.key and x.g < g), None)
     lines += ["", f"现在的阶段：{stage.name}。" + ("这个阶段你讲过的要点：" if told else "这个阶段还没有讲解。")]
@@ -348,7 +426,8 @@ def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, bri
         row = game.states[k]["s"]
         lines.append(json.dumps({a: b for a, b in row.items() if a != "lane_names" and (k == i or a != "last_minute")}, ensure_ascii=False, separators=(",", ":")))
     if brief:
-        lines += ["", f"这一次要写阶段讲解：「{brief.name}」。在 brief 里写这个阶段{game.hero or '这个英雄'}（{role}）怎么打，最多 {BRIEF_MAX} 条，按规则里“阶段讲解”一节；提醒照常决定。"]
+        how, where = ("怎么刷钱最快", f"“{mode.name}”和“阶段讲解”两节") if mode.gold_per_min else ("怎么打", "“阶段讲解”一节")
+        lines += ["", f"这一次要写阶段讲解：「{brief.name}」。在 brief 里写这个阶段{game.hero or '这个英雄'}（{role}）{how}，最多 {BRIEF_MAX} 条，按规则里{where}；提醒照常决定。"]
     return "\n".join(lines)
 
 
@@ -373,14 +452,14 @@ class Coach:
                 self.client = anthropic.Anthropic(timeout=TIMEOUT_S, max_retries=1)  # the environment, or `ant auth login`
         return self.client
 
-    def parts(self, game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None) -> tuple[str, str]:
-        """What the model is told at state `i`: the rules and the guide, the same all game, then the states since video time `since_t` (and, with `brief`, the request for that stage's briefing)."""
+    def parts(self, game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None, mode: Mode = STANDARD) -> tuple[str, str]:
+        """What the model is told at state `i`: the rules, the mode's own section of them and the guide, the same all game in one mode, then the states since video time `since_t` (and, with `brief`, the request for that stage's briefing)."""
         guide, _ = K.digest(game.role or K.GENERAL, game.hero)
-        return RULES + guide, turn(game, i, said, since_t, brief)
+        return RULES + mode.rules + KB_HEAD + guide, turn(game, i, said, since_t, brief, mode)
 
-    def request(self, game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None) -> dict:
-        """The call to the model for state `i`, as its SDK takes it. What never changes within a game comes first."""
-        fixed, now = self.parts(game, i, said, since_t, brief)
+    def request(self, game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None, mode: Mode = STANDARD) -> dict:
+        """The call to the model for state `i`, as its SDK takes it. What never changes within a game and a mode comes first."""
+        fixed, now = self.parts(game, i, said, since_t, brief, mode)
         if self.provider == "openai":
             return {
                 "model": self.model,
@@ -391,7 +470,7 @@ class Coach:
                 "text": {"format": {"type": "json_schema", "name": "coach_call", "schema": ANSWER, "strict": True}},
                 "max_output_tokens": MAX_TOKENS,
                 "store": False,  # nothing of the game is kept on their side beyond the call
-                "prompt_cache_key": "hok-" + hashlib.sha1(fixed.encode()).hexdigest()[:16],  # separate accounting for each guide
+                "prompt_cache_key": "hok-" + hashlib.sha1(fixed.encode()).hexdigest()[:16],  # separate accounting for each guide and mode
             }
         req: dict = {
             "model": self.model,
@@ -421,20 +500,20 @@ class Coach:
         text = next((b.text for b in resp.content if b.type == "text"), "")
         return {"text": text, "model": resp.model, "usage": usage, "stopped": resp.stop_reason if resp.stop_reason in ("refusal", "max_tokens") else None}
 
-    def tick(self, game: Game, t: float, said: list[Said], span_s: float = EVERY_S, brief: bool | None = None) -> dict:
-        """What the coach says at video time `t`, from every state of the `span_s` before it. `said` gains the call when there is one, and the stage's briefing when one was written. `brief`: ask for the briefing (True), do not (False), or ask when the player has not had this stage's (None)."""
+    def tick(self, game: Game, t: float, said: list[Said], span_s: float = EVERY_S, brief: bool | None = None, mode: Mode = STANDARD) -> dict:
+        """What the coach says at video time `t`, from every state of the `span_s` before it. `said` gains the call when there is one, and the stage's briefing when one was written. `brief`: ask for the briefing (True), do not (False), or ask when the player has not had this stage's (None). `said` is one mode's memory: a briefing written in another mode is not this one's."""
         i = game.at(t)
         if i is None:
             return {"t": t, "error": "no_state", "message": "这一刻视频里还没有对局"}
         now = game.states[i]
         since_t = t - min(max(span_s, 1.0), SPAN_MAX_S)
         first = game.states[game.since(i, since_t)]
-        out: dict = {"t": now["t"], "g": now["g"], "clock": clock(now["g"]), "model": self.model, "span": {"states": i - game.since(i, since_t) + 1, "from_t": first["t"], "from_clock": clock(first["g"])}}
+        out: dict = {"t": now["t"], "g": now["g"], "clock": clock(now["g"]), "model": self.model, "mode": mode.key, "span": {"states": i - game.since(i, since_t) + 1, "from_t": first["t"], "from_clock": clock(first["g"])}}
         said[:] = [x for x in said if x.g < now["g"]]  # after a jump back, what was said later was not said yet
         stage = stage_at(now["g"]) if brief else None if brief is False else due(now["g"], said)
         started = time.monotonic()
         try:
-            got = self._send(self.request(game, i, said, since_t, stage))
+            got = self._send(self.request(game, i, said, since_t, stage, mode))
         except Exception as e:  # noqa: BLE001  every failure becomes a line in the coach's column, never a dead page
             return out | _failure(e, self.model) | {"latency_s": round(time.monotonic() - started, 2)}
         out["latency_s"] = round(time.monotonic() - started, 2)

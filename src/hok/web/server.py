@@ -43,6 +43,7 @@ class Tick(BaseModel):
     t: float
     role: str | None = None
     span_s: float = A.EVERY_S  # how far back the states the coach is given go: to the page's last question
+    mode: str = A.STANDARD.key  # what the player wants out of the game; the page starts a new session when it changes
 
 
 def create_app(coach: A.Coach | None = None) -> FastAPI:
@@ -114,7 +115,7 @@ def create_app(coach: A.Coach | None = None) -> FastAPI:
 
     @app.get("/api/coach/status")
     def status():
-        return {"model": coach.model, "effort": coach.effort, "every_s": A.EVERY_S, "signed_in": A.signed_in(coach.model), "sign_in": A.sign_in(coach.model), "roles": K.ROLE_NAME, "guides": {r: K.books(r) for r in K.ROLE_NAME}}
+        return {"model": coach.model, "effort": coach.effort, "every_s": A.EVERY_S, "signed_in": A.signed_in(coach.model), "sign_in": A.sign_in(coach.model), "roles": K.ROLE_NAME, "guides": {r: K.books(r) for r in K.ROLE_NAME}, "modes": {m.key: {"name": m.name, "gold_per_min": m.gold_per_min} for m in A.MODES.values()}}
 
     @app.post("/api/coach/tick")
     def tick(req: Tick):
@@ -123,18 +124,18 @@ def create_app(coach: A.Coach | None = None) -> FastAPI:
             mine = said.setdefault(req.session, [])
             while len(said) > SESSIONS:
                 said.pop(next(iter(said)))
-        return coach.tick(g, req.t, mine, req.span_s)
+        return coach.tick(g, req.t, mine, req.span_s, mode=A.mode_of(req.mode))
 
     @app.get("/api/coach/prompt", response_class=PlainTextResponse)
-    def prompt(video_id: str, t: float, role: str | None = None, session: str = "", span_s: float = A.EVERY_S):
+    def prompt(video_id: str, t: float, role: str | None = None, session: str = "", span_s: float = A.EVERY_S, mode: str = A.STANDARD.key):
         """What the coach would send the model at video time `t`, to read."""
         g = game(video_id, role)
         i = g.at(t)
         if i is None:
             raise HTTPException(409, "no game on screen yet at that time")
         told = [x for x in said.get(session, []) if x.g < g.states[i]["g"]]
-        fixed, now = coach.parts(g, i, told, t - min(max(span_s, 1.0), A.SPAN_MAX_S), A.due(g.states[i]["g"], told))  # with the request for a briefing when the next tick would carry one
-        return "\n".join([f"model: {coach.model}    effort: {coach.effort}", "", "======== 每次都变的部分（这几秒里每一秒的战局） ========", "", now, "", "======== 不变的部分（规则和知识库，模型会缓存） ========", "", fixed])
+        fixed, now = coach.parts(g, i, told, t - min(max(span_s, 1.0), A.SPAN_MAX_S), A.due(g.states[i]["g"], told), A.mode_of(mode))  # with the request for a briefing when the next tick would carry one
+        return "\n".join([f"model: {coach.model}    effort: {coach.effort}    mode: {A.mode_of(mode).name}", "", "======== 每次都变的部分（这几秒里每一秒的战局） ========", "", now, "", "======== 不变的部分（规则、模式和知识库，模型会缓存） ========", "", fixed])
 
     return app
 

@@ -718,6 +718,33 @@ What the model is given, and what it answers:
   ahead and behind change. The two teams' gold is not among these: the screen
   shows it only in the scoreboard panel, which no reader reads, and the coach
   is told so and told not to speak of gold leads.
+- **A mode is what the player wants out of the game** (`MODES`, added
+  2026-12-17 at the user's request). The standard mode coaches the game as
+  the guides teach it. 极速刷钱 (`gold`) has one aim, in the user's words
+  "每分钟一千经济", with every decision made around it. It is three things.
+  A section of rules of its own, placed after the general rules and ahead of
+  the guide, so that a mode is one cached text: gold comes before every other
+  consideration; where it comes from in the state (the wave no teammate is
+  on, camps that are up or about to return, river monsters and towers when
+  they are safe); keep the player moving to the next source before he has
+  finished this one; no detours and no fights that pay nothing; do not die.
+  A line at the top of each question with where his income stands: earned so
+  far, the rate over the game, what the target would have him at, and the
+  last minute. And on the page, a strip with the same numbers for every
+  second. The briefing of a stage becomes its farming route, and still stands
+  on cards. The page starts a new session when the mode changes, so the coach
+  does not carry calls made for another aim.
+
+  Two numbers in the mode's rules are measurements from the sample games, not
+  memories of the game. A player earns about 3 gold a second while dead
+  (eight deaths in three games: 2.4 to 5.3 a second, and once 9.5, which was
+  not looked into), a fifth of the target rate. And a game that ended at 999 a
+  minute was not at 1000 from the start: the jungler of the first sample game
+  had 782 a minute at 2:00, 938 at 4:00 and passed 1000 at 10:00. The coach
+  is given that curve so that it does not call the first minutes a failure.
+  What a wave, a camp or a kill pays is in neither the state nor the rules:
+  the coach ranks sources by where they are and whether they are up, not by
+  an amount.
 - It is told what the state does not hold (health, mana, levels, items, the
   teams' gold, who killed whom, who lanes against whom), and it gets the
   game's names: 小龙 and 大龙 by the icon in each pit, each side's red and
@@ -765,6 +792,10 @@ With the rules for briefings and strength (2026-12-17) the fixed part is
 the call that also carries a briefing about $0.013 and 7 to 9 s (350 to 490
 tokens out), seven of them a game.
 
+The 极速刷钱 mode adds about 1 000 tokens to the fixed part (40 700 for the
+jungle guide), cached like the rest: a call costs what it does in the
+standard mode, and a change of mode is one more cache write.
+
 The first call of a guide writes the cache: 3 to 13 s, and $0.04 to $0.10.
 The Claude path is checked against the SDK over a test transport only: no call
 has reached a Claude model. The costs are from the token counts of the answers
@@ -798,6 +829,20 @@ briefing is six points on trades, the back minions and level two, the river
 bird, and the enemy jungler at 1:20. Seven calls on two games show the shape
 is right. They do not show the advice is right: that is still the player's
 to judge.
+
+The 极速刷钱 mode was asked at the same two moments of that game, and a
+third (four calls with a marksman's laning briefing, 2026-12-17). At 3:34,
+where the standard coach called the mid laner to the mid wave: "敌方小野刚收完，
+退回自家野区收小野". At 4:25, where it said to take the red buff and leave
+the 大龙: "收脚边小野，再打自家蓝", and the briefing is a route: after the
+blue side, the side lane nobody is on, then the camps on that side; when the
+enemy shows on one side, the other side's lane; no solo push across the river
+with enemies unseen. Each of its five points stands on cards ("中后期兵线一定
+比野区值钱" among them). Every `read` opens with the income and the gap to the
+target. The marksman's briefing: do not chase to the tower, clear the back
+minions, then the own side camps, and not past the river at 1:20 with the
+jungler unseen. That is the shape asked for; whether the routes are the
+fastest is the player's to judge.
 
 Review finds moments worth discussing by itself: deaths, lost objectives, long
 stretches away from where pros stand at that time, triggers that fired.
@@ -1106,6 +1151,31 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
   Not checked: how close `respawn_in_s` is to the real wait; a game in which
   four teammates are dead at once; broadcast and spectator layouts, which draw
   the dead elsewhere.
+
+- **Measured: the player's income** (2026-12-17, `state.Income`).
+
+  The game shows what a player has earned only in the scoreboard and on the
+  end screen; his unspent gold is on screen all game. The sum of its rises,
+  with what he holds when first seen (300), against the end screen's figure
+  for the player in the three sample games, each read once by eye:
+
+  | game | summed | end screen | off |
+  |---|---|---|---|
+  | 澜 (global client) | 14 758 | 14 824 | −0.4 % |
+  | 李白 (global client) | 10 935 | 11 006 | −0.6 % |
+  | 莱西奥 (mainland client, low resolution) | 13 790 | 13 590 | +1.5 % |
+
+  The sum runs under because income arriving in the same reading as a
+  purchase is lost to the fall: summed from the states a second apart instead
+  of from every reading (two a second) the first game came out 1.6 % under
+  and the marksman, who buys often, 9.6 % under, so the tally is fed every
+  reading. One reading in the low-resolution game was 88 618 too
+  high for half a second and had passed the reader's cleaning; a rise of more
+  than 800 in a step (the most real income in one step was 420) is not
+  counted. Why that game comes out over is not known. Three games, and the
+  end screen is the only check: no value in the middle of a game was checked.
+  A video that joins a game late has no total and no rate over the game, only
+  the last minute.
 
 - **Measured: river monsters and buffs by name** (2026-12-17).
 

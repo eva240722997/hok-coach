@@ -136,6 +136,28 @@ def test_a_stage_is_briefed_once_and_every_point_stands_on_a_card(guide):
     assert empty.tick(game(), 80.0, none)["brief"]["points"] == [] and none == []  # nothing written: asked again at the next tick
 
 
+def test_the_gold_mode_adds_its_rules_and_opens_each_question_with_the_income(guide):
+    g = game()
+    for x in g.states:
+        x["s"]["me"] |= {"gold": 120, "earned": 300 + 9 * int(x["g"])} | ({"gold_per_min": 840, "gold_last_min": 540} if x["g"] >= 60 else {})
+    gold, i = A.MODES["gold"], g.at(110.0)  # game second 90
+    assert A.mode_of("gold") is gold and A.mode_of(None) is A.STANDARD and A.mode_of("nonsense") is A.STANDARD and gold.gold_per_min == A.GOLD_TARGET == 1000
+    plain, text = A.turn(g, i, []), A.turn(g, i, [], mode=gold)
+    assert "刷钱" not in plain
+    assert "模式：极速刷钱。刷钱进度（目标每分钟 1000）：现在 1:30，累计 1110，全局平均每分钟 840；按目标该有 1500，落后 390；最近一分钟赚了 540。" in text
+    assert "刷钱进度（目标每分钟 1000）：现在 0:30，累计 570；按目标该有 500，领先 70。" in A.turn(g, g.at(50.0), [], mode=gold)  # no rate yet in the first minute
+    assert A.progress({}, 90.0, 1000) == "刷钱进度（目标每分钟 1000）：这一刻没有读到玩家赚了多少。"
+    assert "怎么刷钱最快，最多 6 条，按规则里“极速刷钱”和“阶段讲解”两节" in A.turn(g, i, [], brief=A.stage_at(90.0), mode=gold)
+    coach = A.Coach(model="claude-opus-5-5")
+    usual, fast = coach.parts(g, i, [])[0], coach.parts(g, i, [], mode=gold)[0]
+    guide_text = K.digest("jungle", "澜")[0]
+    assert usual == A.RULES + A.KB_HEAD + guide_text and fast == A.RULES + A.GOLD_RULES + A.KB_HEAD + guide_text and "# 这一局的模式：极速刷钱" in fast  # the mode's section sits with the rules, ahead of the guide: one cached text a mode
+    client, sent = fake({"read": "最近一分钟 540，低于目标", "speak": True, "fact": "", "call": "清完去打蓝 buff", "urgency": "now", "cards": [], "brief": [], "missing": ""})
+    out = A.Coach(client, model="claude-opus-5-5").tick(g, 110.0, [], brief=False, mode=gold)
+    assert out["mode"] == "gold" and out["call"] == "清完去打蓝 buff" and sent[0][1]["system"][0]["text"] == fast and "刷钱进度" in sent[0][1]["messages"][0]["content"]
+    assert A.Coach(client, model="claude-opus-5-5").tick(g, 110.0, [], brief=False)["mode"] == "coach" and sent[1][1]["system"][0]["text"] == usual
+
+
 def test_silence_a_refusal_and_a_failed_sign_in_are_each_said_plainly(guide):
     said: list[A.Said] = []
     claude = lambda client: A.Coach(client, model="claude-opus-5-5")  # noqa: E731
@@ -176,7 +198,7 @@ def test_a_gpt_model_is_asked_the_same_thing_through_its_own_sdk(guide):
     request, body = sent[0]
     assert request.url.path == "/v1/responses" and "instructions" not in body and body["store"] is False
     first, second = body["input"]  # the rules and guide lead as a message of their own: that is what the API caches
-    assert first == {"role": "developer", "content": [{"type": "input_text", "text": A.RULES + K.digest("jungle", "澜")[0], "prompt_cache_breakpoint": {"mode": "explicit"}}]}
+    assert first == {"role": "developer", "content": [{"type": "input_text", "text": A.RULES + A.KB_HEAD + K.digest("jungle", "澜")[0], "prompt_cache_breakpoint": {"mode": "explicit"}}]}
     assert body["prompt_cache_options"] == {"mode": "explicit"} and second["role"] == "user" and "state-of-60" in second["content"]  # the cache ends with the guide: the states of the moment are not written to it
     assert body["reasoning"] == {"effort": "low"} and body["text"]["format"] == {"type": "json_schema", "name": "coach_call", "schema": A.ANSWER, "strict": True}
     assert (out["call"], out["urgency"], [c["id"] for c in out["cards"]], out["unknown_cards"]) == ("清完中线去下河道", "soon", ["a-03"], ["zz-99"])

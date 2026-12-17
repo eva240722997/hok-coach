@@ -19,15 +19,17 @@ class Quiet:
     def __init__(self):
         self.asked = []
         self.spans = []
+        self.modes = []
 
-    def tick(self, game, t, said, span_s):
+    def tick(self, game, t, said, span_s, mode=A.STANDARD):
         self.asked.append((game.video_id, game.role, t, list(said)))
         self.spans.append(span_s)
+        self.modes.append(mode.key)
         said.append(A.Said(t, f"第{len(self.asked)}句"))
         return {"t": t, "speak": True, "call": said[-1].call}
 
-    def parts(self, game, i, said, since_t, brief=None):
-        return "规则和知识库", f"战局 {game.states[i]['g']:.0f}，说过 {len(said)} 句，从视频 {since_t:.0f} 秒之后" + (f"，要写阶段讲解 {brief.key}" if brief else "")
+    def parts(self, game, i, said, since_t, brief=None, mode=A.STANDARD):
+        return "规则和知识库", f"战局 {game.states[i]['g']:.0f}，说过 {len(said)} 句，从视频 {since_t:.0f} 秒之后" + (f"，要写阶段讲解 {brief.key}" if brief else "") + (f"，模式 {mode.key}" if mode is not A.STANDARD else "")
 
 
 @pytest.fixture
@@ -97,3 +99,9 @@ def test_each_page_has_its_own_memory_of_what_the_coach_said(site):
     assert client.post("/api/coach/tick", json={"session": "three", "video_id": "pov_aaaaaaaa", "t": 50.0, "span_s": 7.5}).json()["speak"] and coach.spans == [5.0, 5.0, 5.0, 7.5]  # how far back the page asks the coach to read
     assert "战局 15，说过 0 句，从视频 30 秒之后，要写阶段讲解 open" in read and "规则和知识库" in read  # the player has had no briefing of this stage: the next tick would ask for one  # what was said at 31 and 36 (the fake keeps video seconds) is not before game second 15
     assert client.get("/api/coach/prompt", params={"video_id": "pov_aaaaaaaa", "t": 3.0}).status_code == 409
+    assert client.get("/api/coach/status").json()["modes"] == {"coach": {"name": "标准", "gold_per_min": None}, "gold": {"name": "极速刷钱", "gold_per_min": 1000}}
+    for mode in ("gold", "nonsense"):  # a mode the server does not know is the standard one
+        client.post("/api/coach/tick", json={"session": "four", "video_id": "pov_aaaaaaaa", "t": 40.0, "mode": mode})
+    assert coach.modes == ["coach", "coach", "coach", "coach", "gold", "coach"]
+    read = client.get("/api/coach/prompt", params={"video_id": "pov_aaaaaaaa", "t": 35.0, "session": "none", "mode": "gold"}).text
+    assert "模式 gold" in read and "mode: 极速刷钱" in read

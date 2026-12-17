@@ -247,11 +247,11 @@ def cmd_coach(args) -> int:
             return 1
         coach = agent.Coach(model=args.model, effort=args.effort)
         if args.dry:
-            fixed, now = coach.parts(game, i, [], game.states[i]["t"] - args.span, agent.stage_at(game.states[i]["g"]) if args.brief else None)
-            print(f"model {coach.model}, effort {coach.effort}; rules and guide: {len(fixed)} characters (role {game.role or 'not known'}, hero {game.hero})\n")
+            fixed, now = coach.parts(game, i, [], game.states[i]["t"] - args.span, agent.stage_at(game.states[i]["g"]) if args.brief else None, agent.mode_of(args.mode))
+            print(f"model {coach.model}, effort {coach.effort}, mode {args.mode}; rules and guide: {len(fixed)} characters (role {game.role or 'not known'}, hero {game.hero})\n")
             print(now)
             continue
-        out = coach.tick(game, game.states[i]["t"], [], args.span, brief=args.brief)
+        out = coach.tick(game, game.states[i]["t"], [], args.span, brief=args.brief, mode=agent.mode_of(args.mode))
         print(json.dumps(out, ensure_ascii=False, indent=1))
         if out.get("error"):
             return 1
@@ -514,6 +514,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--dry", action="store_true", help="print what the model would be sent, and do not call it")
             p.add_argument("--span", type=float, default=5.0, metavar="S", help="the model is given every state of this many seconds up to the moment (default 5)")
             p.add_argument("--brief", action="store_true", help="also ask for the briefing of the stage the moment is in: how the player's hero and role play it")
+            p.add_argument("--mode", default="coach", choices=["coach", "gold"], help="coach: the game as the guides teach it (default). gold: 极速刷钱, every call is about making gold fastest, against 1000 a minute")
         else:
             p.add_argument("--port", type=int, default=8791)
             p.add_argument("--open", action="store_true", help="open the page in the browser")

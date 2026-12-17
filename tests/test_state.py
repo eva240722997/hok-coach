@@ -131,6 +131,24 @@ def test_the_lead_is_kills_and_towers():
     assert S.brief(s)["lead"] == {"kills": 4, "towers": 1} and S.brief(s)["towers_down"] == ["enemy_mid_1"]
 
 
+def test_income_is_the_rises_of_unspent_gold_a_purchase_and_a_misread_are_not():
+    fu = fuser()
+    for g, gold in ((1.0, 300), (2.0, 50), (2.5, 60), (30.0, 250), (30.5, 88868), (31.0, 260)):  # the start, a purchase, a trickle, a stretch unread, a misread and back
+        fu.income.read(g, gold)
+    early = fu.state(51.0, clean(51.0, gold=260), None, {})
+    assert early.derived["income"] == {"earned": 500} and S.brief(early)["me"]["earned"] == 500  # 300 held at the start, +10, +190; no rate before a minute is up
+    for g, gold in ((61.0, 400), (62.0, 100), (62.5, 130), (62.5, None)):
+        fu.income.read(g, gold)
+    s = fu.state(82.5, clean(82.5, gold=130), None, {})
+    assert s.derived["income"] == {"earned": 670, "per_min": 643, "last_min": 360}  # the 10 of second 2.5 is a minute old
+    assert S.brief(s)["me"] | {"hero": 0, "pos": 0} == {"hero": 0, "pos": 0, "kda": [0, 0, 0], "gold": 130, "alive": True, "earned": 670, "gold_per_min": 643, "gold_last_min": 360}
+    late = fuser()  # a video that joins the game at 3:20: what he made before is not known, and a sum from here would read as a poor game
+    for g, gold in ((200.0, 900), (230.0, 1300), (290.0, 1500)):
+        late.income.read(g, gold)
+    s = late.state(310.0, clean(310.0, gold=1500), None, {})
+    assert s.derived["income"] == {"earned": 1500, "since_s": 200.0, "last_min": 200} and "earned" not in S.brief(s)["me"] and "gold_per_min" not in S.brief(s)["me"]
+
+
 def test_a_countdown_is_believed_once_it_ticks_down_with_the_clock():
     c = S.Countdown()
     for g in range(10, 16):  # a mark read as the same number for seconds on end is no countdown
@@ -190,7 +208,7 @@ def test_a_state_holds_nothing_from_after_its_moment(tmp_path, monkeypatch):
         meta = VideoMeta(id=vid, kind=VideoKind.PRO_POV, title="t", source=Source(type="file", uri="x.mp4"), added_at=datetime(2026, 12, 16))
         meta.stages["roster"] = StageRecord(done_at=datetime(2026, 12, 16), outputs=ROSTER)
         library.save(meta)
-        hud = {"fps": 2.0, "frames": [{"t": k / 2, "clean": clean(k / 2, score=[1 if k >= 60 else 0, 0])} for k in range(40, seconds * 2)], "changes": [{"match": 1, "t": 30.0, "game_s": 10.0, "field": "score", "from": [0, 0], "to": [1, 0]}]}
+        hud = {"fps": 2.0, "frames": [{"t": k / 2, "clean": clean(k / 2, score=[1 if k >= 60 else 0, 0], gold=300 + k)} for k in range(40, seconds * 2)], "changes": [{"match": 1, "t": 30.0, "game_s": 10.0, "field": "score", "from": [0, 0], "to": [1, 0]}]}
         mm = {"frames": [frame(t, [hero("enemy", "李信", 0.5 + t / 500, 0.5)], sites={"enemy_mid_1": "down" if t >= 33 else "up"}) for t in range(20, seconds)]}
         (tmp_path / vid / "hud.json").write_text(json.dumps(hud))
         (tmp_path / vid / "minimap.json").write_text(json.dumps(mm))
@@ -207,3 +225,4 @@ def test_a_state_holds_nothing_from_after_its_moment(tmp_path, monkeypatch):
     assert short[-1].map.towers[0].alive.v is True and long[-1].map.towers[0].alive.v is False  # the fall is known from 37 s on
     assert S.brief(long[-1])["towers_down"] == ["enemy_mid_1"] and S.brief(long[12])["last_minute"] == ["0:10 ally kill"]
     assert S.at(long, 25.0).video_time_s == 45.0
+    assert (short[-1].derived["income"], long[-1].derived["income"]) == ({"earned": 370}, {"earned": 418})  # every reading up to the state's moment, and none after

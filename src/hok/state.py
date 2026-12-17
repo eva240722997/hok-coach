@@ -12,6 +12,10 @@ An enemy who is not on the minimap is either out of sight or dead, and the two c
 opposite things. The game says which: `Roll` follows the portraits of the dead, so a dead
 hero is dead with the seconds to his return, and every other hero is alive.
 
+What the player has earned is not on the screen in play, but his unspent gold is:
+`Income` adds up its rises, so a state says what he has made so far, a minute's worth of
+it over the game, and what the last minute brought.
+
 The state at a moment is built only from readings made at that moment or before it, the
 way a coach watching live would have it: a hero not on the minimap keeps the place it
 was last seen with the age of that sighting, a tower counts as fallen once `FALL_N`
@@ -72,6 +76,10 @@ RIVER_HALF = 0.1  # x + y this close to 1 is the river: it runs corner to corner
 BUFFS = {"ally_buff_top": "ally_blue_buff", "ally_buff_bot": "ally_red_buff", "enemy_buff_top": "enemy_red_buff", "enemy_buff_bot": "enemy_blue_buff"}
 RIVER = {"beast": "小龙", "dragon": "大龙"}  # the gold icon is the Tyrant (暴君), the purple one the Overlord (主宰), in the words players use
 LANE_NAMES = ("发育路", "对抗路")  # the side lane on the Tyrant's side of the river, and the one on the Overlord's
+GOLD_STEP = 800  # unspent gold rising by more than this between two readings is a misread coming or going, not income (the most real income in one step, in three games: 420; one misread: 88 618)
+GOLD_AWAY = 30  # ...and by this much more for each second the reading was away
+GOLD_LAST_S = 60.0  # the stretch "the last minute" of income is counted over
+GOLD_START_S = 30.0  # a first gold reading this early is the game's start: what was earned since is all the game's
 TRACK_S = 3.0  # a sighting this recent says where to look for the hero next
 JUMP = 0.15  # further than this from a sighting up to TRACK_S old is a jump: believed once it is seen twice
 CONFIRM = 0.08  # a second sighting this close to the first one after a jump confirms it
@@ -179,6 +187,49 @@ class Countdown:
         self.seen.append((n, g))
         if len(agree) >= (2 if left is not None and left > 0 else 1):
             self.line, self.seen = (n, g), []
+
+
+class Income:
+    """What the player has earned so far, from the counter of his unspent gold: a rise is income, a fall is a purchase.
+
+    The game shows a player's whole income only in the scoreboard and on the end screen;
+    the counter is on screen all game. What he holds when first seen (300 as a game
+    begins) counts as earned, the way the end screen counts it. Income that arrives in the
+    same half second as a purchase is lost to the fall, so the sum runs a little under.
+    """
+
+    def __init__(self) -> None:
+        self.first: float | None = None  # game time of the first reading
+        self.last: tuple[float, int] | None = None  # game time and value of the latest one
+        self.earned = 0
+        self.rises: deque[tuple[float, int]] = deque()  # the rises of the last GOLD_LAST_S
+
+    def read(self, g: float, gold: int | None) -> None:
+        if gold is None:
+            return
+        if self.last is None:
+            self.first, self.earned = g, gold
+        else:
+            rise = gold - self.last[1]
+            if 0 < rise <= GOLD_STEP + GOLD_AWAY * max(0.0, g - self.last[0]):
+                self.earned += rise
+                self.rises.append((g, rise))
+        self.last = (g, gold)
+
+    def at(self, g: float) -> dict | None:
+        """Earned so far; a minute's worth of it over the whole game (once a minute has passed, and only when the game was seen from its start); and what the last minute brought."""
+        if self.first is None:
+            return None
+        while self.rises and self.rises[0][0] <= g - GOLD_LAST_S:
+            self.rises.popleft()
+        out: dict = {"earned": self.earned}
+        if self.first > GOLD_START_S:
+            out["since_s"] = round(self.first, 1)  # the video joins the game late: the sum is from here, not from the start
+        elif g >= 60:
+            out["per_min"] = round(self.earned * 60 / g)
+        if g - self.first >= GOLD_LAST_S:
+            out["last_min"] = sum(r for _, r in self.rises)
+        return out
 
 
 class Down:
@@ -399,6 +450,7 @@ class Fuser:
         self.count: dict[str, Countdown] = {}  # the countdown beside a camp or a pit
         self.lanes: dict[str, tuple[float, list[float], list[float]]] = {}
         self.events: list[Event] = []
+        self.income = Income()  # fed every HUD reading, not only the ones a state is made at
         self.unknown = 0  # heroes the minimap reader named that are not in the roster
         self.shown = False
 
@@ -595,6 +647,9 @@ class Fuser:
             derived["towers_low"] = low
         if cooldowns:
             derived["cooldowns_s"] = cooldowns
+        income = self.income.at(g)
+        if income:
+            derived["income"] = income
         score = clean.get("score")
         return GameState(
             video_id=self.video_id,
@@ -666,6 +721,7 @@ def fuse(video_id: str, every: float = 1.0) -> tuple[list[GameState], list[Event
                 fusers[m].roll = Roll(deaths["enemies"], deaths["allies"], (deaths.get("allies_from") or {}).get("from") == "the portraits", read_share >= NUMBERS_OK)
         fu = fusers[m]
         t = f["t"]
+        fu.income.read(clean["game_s"], clean.get("gold"))
         while i < len(frames) and frames[i]["t"] <= t:
             if frames[i].get("m") == m:
                 fu.minimap(frames[i])
@@ -736,6 +792,9 @@ def brief(s: GameState) -> dict:
         out["alive_count"] = s.derived["alive_count"]
     if me:
         out["me"] = hero(me) | {"kda": list(me.kda.v) if me.kda.v else None, "gold": me.gold.v, "alive": me.alive.v}
+        income = s.derived.get("income") or {}
+        if "since_s" not in income:  # a sum that does not start with the game would read as a poor game
+            out["me"] |= {k: income[v] for k, v in (("earned", "earned"), ("gold_per_min", "per_min"), ("gold_last_min", "last_min")) if v in income}
         if me.respawn_in_s.v is not None:
             out["me"]["respawn_in_s"] = me.respawn_in_s.v
     out["allies"] = [hero(h) for h in s.heroes if h.team is Team.ALLY and not h.is_self]

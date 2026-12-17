@@ -200,11 +200,17 @@ the side the 小龙 is on. It also says how the sides stand: the lead in kills
 and in towers, and how often each hero has died so far. The two teams' gold is
 not in it: the screen shows it only in the scoreboard panel, which is not read.
 
+The player's own income is in it. The screen shows only his unspent gold, so
+the fusion adds up its rises (a fall is a purchase): `earned` so far,
+`gold_per_min` over the game, and `gold_last_min`. Against the end screens of
+the three sample games the sum was 0.4 % under, 0.6 % under and 1.5 % over.
+
 ## The coach, on a recorded game
 
 ```sh
 uv run hok serve --open          # http://127.0.0.1:8791; --model and --effort choose the model
 uv run hok coach <id> --at 6:40  # one call from the command line; --dry prints what would be sent
+uv run hok coach <id> --at 6:40 --mode gold   # the same moment in the 极速刷钱 mode
 ```
 
 The page plays a game that has a `state.jsonl`. Left: the video, a drawing of
@@ -222,7 +228,18 @@ later. It says two kinds of thing, and names the knowledge cards each rests on:
   `uv run hok coach <id> --at 0:10 --brief` prints one.
 
 The coach weighs how the sides stand (kills, towers, who is alive, who keeps
-dying) before it speaks. The model is `gpt-6.2-sol` and needs `OPENAI_API_KEY`; `--model
+dying) before it speaks.
+
+The page's 模式 menu chooses what the coach is for. 标准 coaches the game as the
+guides teach it. 极速刷钱 puts one thing first, gold a minute against a target
+of 1000: every call says where to go and what to take next so that the gold
+keeps coming (the wave no teammate is on, the camp about to come back, no
+detours for fights that pay nothing, no deaths), every briefing is the stage's
+farming route, and a strip above the calls shows what the player has earned,
+his rate over the game and over the last minute, and how far that is from the
+target. Changing the mode starts the coach's memory of the game again.
+
+The model is `gpt-6.2-sol` and needs `OPENAI_API_KEY`; `--model
 claude-opus-5-5` asks Claude instead and needs a Claude API sign-in (`ant auth
 login`, or `ANTHROPIC_API_KEY`). The state and the role's guide are sent as
 text, the video is not. With the default model a call takes 3 to 5 s (7 to 9

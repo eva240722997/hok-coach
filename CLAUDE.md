@@ -31,6 +31,11 @@ order and which parts exist.
   said. As each stage of the game begins the coach also writes a briefing of
   how the player's hero and role play it; a point of it that rests on no card
   is dropped. What the coach knows of a hero comes from the cards only.
+  A mode (`coach.agent.MODES`) is what the player wants out of the game: the
+  standard one, and 极速刷钱 (`--mode gold`), in which every call is about
+  making gold fastest against 1000 a minute. A mode adds a section to the
+  rules; a number in it is one measured in the videos, never one remembered
+  from the game.
   The rules and the role's guide go first in the request and must stay
   byte-for-byte the same from call to call (the API caches them); anything that
   changes goes in the user message.
@@ -89,6 +94,10 @@ order and which parts exist.
   monster's own bright colour, and was read as the monster being there.
 - What the minimap does not draw is not guessed from memory of the game: which
   buff is red was settled by looking at each buff in the main view.
+- What the player has earned is the sum of the rises of his unspent gold
+  (`state.Income`), fed every HUD reading. A rise too large for one step is a
+  misread coming or going and is not income. The check is the end screen's
+  figure for the player.
 - A tower's minimap icon is its health bar: it empties from the top as the
   tower loses health, and a drained icon is a standing tower. Only plain map
   is a fallen one.

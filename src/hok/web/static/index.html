@@ -59,6 +59,16 @@
   .now.stale .now-call { color: var(--dim); }
   .now-read { font-size: 12.5px; color: var(--dim); }
   .fact { color: var(--dim); font-weight: 500; }
+  .gold { flex: none; padding: 8px 14px 10px; border-bottom: 1px solid var(--line); background: #1a1708; }
+  .gold[hidden] { display: none; }
+  .gold-title { font-size: 12.5px; font-weight: 600; color: #e8c04a; display: flex; gap: 8px; align-items: baseline; }
+  .gold-title span { color: var(--dim); font-weight: 400; }
+  .gold-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 4px; }
+  .gold-stats b { display: block; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.25; }
+  .gold-stats span { font-size: 11.5px; color: var(--dim); }
+  .gold .ok { color: var(--ally); } .gold .near { color: var(--soon); } .gold .low { color: var(--enemy); }
+  .gold-bar { height: 4px; border-radius: 2px; background: #2c2a1c; margin-top: 7px; position: relative; overflow: hidden; }
+  .gold-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: #e8c04a; }
   .brief { flex: none; max-height: 40%; overflow-y: auto; padding: 9px 14px 11px; border-bottom: 1px solid var(--line); background: #121a25; }
   .brief[hidden] { display: none; }
   .brief h3 { font-size: 12.5px; margin: 0 0 5px; color: var(--accent); font-weight: 600; display: flex; gap: 8px; align-items: baseline; }
@@ -95,6 +105,7 @@
   <h1>HoK 教练<span>回放模式</span></h1>
   <label>对局 <select id="video"></select></label>
   <label>位置 <select id="role"></select></label>
+  <label title="教练按什么目标给建议。极速刷钱：一切围绕每分钟经济">模式 <select id="mode"></select></label>
   <label title="每次把上一次到这一次之间每一秒的战局都发给教练">每隔 <select id="every"><option value="3">3 秒</option><option value="5" selected>5 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="30">30 秒</option></select> 问一次，带上这几秒的全部战局</label>
   <label><input type="checkbox" id="coachOn" checked> 教练</label>
   <label><input type="checkbox" id="speakOn"> 朗读</label>
@@ -116,6 +127,7 @@
   </section>
   <section class="panel" id="coach">
     <div class="panel-head"><h2>教练</h2><span id="coachStats" class="dim"></span><span class="spacer"></span><label class="dim"><input type="checkbox" id="onlyCalls"> 只看提醒</label></div>
+    <div id="gold" class="gold" hidden></div>
     <div id="now" class="now idle"><div class="now-clock"></div><div class="now-call">选一局对局，按播放开始</div><div class="now-read"></div></div>
     <div id="brief" class="brief" hidden></div>
     <div id="feed" class="feed"></div>
@@ -158,6 +170,8 @@ async function init() {
   $("model").textContent = `${st.status.model} · ${st.status.effort}`;
   $("role").innerHTML = `<option value="">没选</option>` + Object.entries(st.status.roles).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
   $("video").innerHTML = st.videos.map(v => `<option value="${v.id}" ${v.ready ? "" : "disabled"}>${esc(v.hero || "?")} · ${esc(v.title.slice(0, 44))}${v.ready ? "" : "（还没处理）"}</option>`).join("");
+  $("mode").innerHTML = Object.entries(st.status.modes).map(([k, m]) => `<option value="${k}">${esc(m.name)}</option>`).join("");
+  $("mode").value = st.status.modes[localStorage.getItem("hok.mode")] ? localStorage.getItem("hok.mode") : "coach";
   $("every").value = localStorage.getItem("hok.every") || String(st.status.every_s);
   $("speakOn").checked = localStorage.getItem("hok.speak") === "1";
   $("onlyCalls").checked = localStorage.getItem("hok.onlyCalls") === "1";
@@ -186,6 +200,7 @@ async function loadVideo(keepTime) {
   $("stream").innerHTML = ""; $("feed").innerHTML = "";
   setNow(null);
   showBrief(null);
+  showGold(null);
   showStats();
   if (!keepTime) { video.src = `/media/${id}`; video.currentTime = Math.max(0, st.times[0] - 2); }
   drawMap(null);
@@ -217,7 +232,8 @@ function loop() {
     else { $("stream").innerHTML = ""; if (i >= 0) pushRow(i); st.lastTick = null; st.lastAsk = null; }  // a jump: start the stream again from here
     st.idx = i;
     drawMap(i >= 0 ? st.game.states[i].s : null);
-    $("promptLink").href = `/api/coach/prompt?video_id=${st.game.id}&t=${t.toFixed(1)}&session=${st.session}&span_s=${$("every").value}` + ($("role").value ? `&role=${$("role").value}` : "");
+    showGold(i >= 0 ? st.game.states[i] : null);
+    $("promptLink").href = `/api/coach/prompt?video_id=${st.game.id}&t=${t.toFixed(1)}&session=${st.session}&span_s=${$("every").value}&mode=${$("mode").value}` + ($("role").value ? `&role=${$("role").value}` : "");
     if (st.last) $("now").classList.toggle("stale", i >= 0 && st.game.states[i].g - st.last.g > 20);
   }
   const every = Number($("every").value);
@@ -238,7 +254,7 @@ async function ask(i, t, span) {
   const session = st.session;
   let r;
   try {
-    r = await (await fetch("/api/coach/tick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, video_id: st.game.id, t, role: $("role").value || null, span_s: span }) })).json();
+    r = await (await fetch("/api/coach/tick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, video_id: st.game.id, t, role: $("role").value || null, span_s: span, mode: $("mode").value }) })).json();
   } catch (e) { r = { error: "page", message: "连不上本地服务（hok serve 还开着吗？）", g: st.game.states[i].g, clock: clock(st.game.states[i].g) }; }
   st.busy = false;
   if (session !== st.session) return;  // another game was loaded meanwhile
@@ -275,7 +291,7 @@ function show(r) {
   }
   feed.prepend(el);
   if (r.brief) {  // the stage's briefing: pinned above the calls, and noted among them
-    showBrief(r.brief, r.clock);
+    showBrief(r.brief, r.clock, r.mode);
     const note = document.createElement("div"); note.className = "item quiet";
     note.innerHTML = `<span class="head"><span class="clk">${esc(r.clock)}</span> 阶段讲解</span> <span class="read">· ${esc(r.brief.name)}：${r.brief.points.length} 条` + (r.brief.dropped ? `，${r.brief.dropped} 条没有卡片依据，没显示` : "") + `</span>`;
     feed.prepend(note);
@@ -302,11 +318,26 @@ function chips(host, cards) {  // the cards a line rests on; a click shows the c
   return row;
 }
 
-function showBrief(b, at) {
+function showGold(x) {  // where the player's income stands against the mode's target, from the state of this second
+  const box = $("gold"), target = st.status && (st.status.modes[$("mode").value] || {}).gold_per_min;
+  box.hidden = !target;
+  if (!target) return;
+  const me = (x && x.s.me) || {}, n = v => v === undefined || v === null ? "–" : Math.round(v).toLocaleString("en-US");
+  const tone = v => v === undefined || v === null ? "" : v >= target ? "ok" : v >= 0.85 * target ? "near" : "low";
+  const owed = x ? target * x.g / 60 : 0, gap = me.earned === undefined ? null : Math.round(me.earned - owed);
+  box.innerHTML = `<div class="gold-title">${esc(st.status.modes[$("mode").value].name)}<span>目标每分钟 ${target}，按屏幕上的金币读数算</span></div>`
+    + `<div class="gold-stats"><div><b>${n(me.earned)}</b><span>累计经济</span></div>`
+    + `<div><b class="${tone(me.gold_per_min)}">${n(me.gold_per_min)}</b><span>全局每分钟</span></div>`
+    + `<div><b class="${tone(me.gold_last_min)}">${n(me.gold_last_min)}</b><span>最近一分钟</span></div>`
+    + `<div><b class="${gap === null ? "" : gap >= 0 ? "ok" : "low"}">${gap === null ? "–" : (gap >= 0 ? "+" : "−") + n(Math.abs(gap))}</b><span>${gap !== null && gap < 0 ? "落后目标" : "领先目标"}</span></div></div>`
+    + `<div class="gold-bar"><i style="width:${Math.max(0, Math.min(100, 100 * (me.gold_per_min || 0) / target))}%"></i></div>`;
+}
+
+function showBrief(b, at, mode) {
   const box = $("brief");
   box.hidden = !b; box.innerHTML = "";
   if (!b) return;
-  box.innerHTML = `<h3>这个阶段怎么打<span>${esc(b.name)} · ${esc(at)} 写的</span></h3>`;
+  box.innerHTML = `<h3>${mode === "gold" ? "这个阶段怎么刷钱" : "这个阶段怎么打"}<span>${esc(b.name)} · ${esc(at)} 写的</span></h3>`;
   const ol = document.createElement("ol");
   for (const pt of b.points) { const li = document.createElement("li"); li.textContent = pt.text; li.appendChild(chips(li, pt.cards)); ol.appendChild(li); }
   box.appendChild(ol);
@@ -387,7 +418,7 @@ function drawMap(s) {
   g.fillStyle = "#8592a5"; g.font = "13px sans-serif"; g.textAlign = "right";
   const towers = (s.lead || {}).towers;
   g.textBaseline = "alphabetic";
-  g.fillText(`${s.game_time}  ${s.score.ally ?? "?"} : ${s.score.enemy ?? "?"}` + (towers ? `  塔 ${towers > 0 ? "+" : ""}${towers}` : ""), W - 10, 16);
+  g.fillText(`${s.game_time}  ${s.score.ally ?? "?"} : ${s.score.enemy ?? "?"}` + (towers ? `  塔 ${towers > 0 ? "+" : ""}${towers}` : "") + (s.me && s.me.gold_per_min ? `  经济 ${s.me.gold_per_min}/分` : ""), W - 10, 16);
   const gone = (list, me) => [...(list || []).filter(h => h.dead), ...(me && me.alive === false ? [me] : [])].map(h => `${esc(h.hero)}${h.sure === false ? "?" : ""}${h.respawn_in_s !== undefined ? " " + Math.round(h.respawn_in_s) + "s" : ""}`);  // "?": one of that side is dead, which one is not sure
   const theirs = gone(s.enemies), ours = gone(s.allies, s.me), n = s.alive_count;
   $("deadInfo").innerHTML = !n ? "这局没有读阵亡信息" : `<b>${n.ally} 打 ${n.enemy}</b>` + (theirs.length ? ` · 敌方阵亡：<span class="e">${theirs.join("、")}</span>` : "") + (ours.length ? ` · 我方阵亡：<span class="a">${ours.join("、")}</span>` : "");
@@ -396,6 +427,15 @@ function drawMap(s) {
 $("video").onchange = () => loadVideo();
 $("role").onchange = () => { localStorage.setItem("hok.role." + $("video").value, $("role").value); loadVideo(true); };
 $("every").onchange = () => localStorage.setItem("hok.every", $("every").value);
+$("mode").onchange = () => {  // another aim: what the coach said so far was said for the old one, so its memory starts again and the stage is briefed again
+  localStorage.setItem("hok.mode", $("mode").value);
+  st.session = crypto.randomUUID(); st.lastTick = null; st.lastAsk = null;
+  showBrief(null); setNow(null);
+  showGold(st.idx >= 0 ? st.game.states[st.idx] : null);
+  const note = document.createElement("div"); note.className = "item quiet";
+  note.innerHTML = `<span class="head">模式改为「${esc(st.status.modes[$("mode").value].name)}」</span> <span class="read">· 教练重新讲这个阶段</span>`;
+  $("feed").prepend(note);
+};
 $("speakOn").onchange = () => { localStorage.setItem("hok.speak", $("speakOn").checked ? "1" : "0"); if (!$("speakOn").checked && "speechSynthesis" in window) speechSynthesis.cancel(); };
 $("onlyCalls").onchange = () => { localStorage.setItem("hok.onlyCalls", $("onlyCalls").checked ? "1" : "0"); $("coach").classList.toggle("only-calls", $("onlyCalls").checked); };
 setInterval(loop, 200);
