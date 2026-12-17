@@ -99,9 +99,34 @@ def test_a_low_tower_is_listed_and_a_buff_is_taken_after_two_readings_with_its_c
     s = fu.state(32.0, clean(32.0), None, {})
     assert s.derived["towers_low"] == ["enemy_mid_1"] and s.map.camps[0].alive.v is True and not s.recent_events  # one reading is not enough
     fu.minimap(frame(33, sites={"ally_buff_top": "down"}, count={"ally_buff_top": 60}))
+    assert fu.state(33.0, clean(33.0), None, {}).map.camps[0].respawn_in_s.v is None  # one reading of a countdown is not believed
+    fu.minimap(frame(34, sites={"ally_buff_top": "down"}, count={"ally_buff_top": 59}))
     s = fu.state(40.0, clean(40.0), None, {})
     assert s.map.camps[0].alive.v is False and s.map.camps[0].respawn_in_s.v == 53.0
     assert [(e.type, e.game_time_s) for e in s.recent_events] == [(EventType.CAMP_TAKEN, 12.0)]
+
+
+def test_a_countdown_is_believed_once_it_ticks_down_with_the_clock():
+    c = S.Countdown()
+    for g in range(10, 16):  # a mark read as the same number for seconds on end is no countdown
+        c.read(6, float(g))
+    assert c.line is None and c.left(20.0) is None
+    c.read(30, 20.0)
+    c.read(29, 21.0)
+    assert c.left(25.0) == 25.0
+    c.read(7, 23.0)  # 27 read without its first digit, twice: the running countdown stands
+    c.read(6, 24.0)
+    assert c.left(25.0) == 25.0
+    c.read(25, 25.0)
+    assert c.line == (25, 25.0)
+    for g, n in ((26.0, 60), (27.0, 59), (28.0, 58)):  # a new countdown takes three readings to replace a running one
+        assert c.left(g) < 30
+        c.read(n, g)
+    assert c.left(30.0) == 56.0
+    late = S.Countdown()
+    late.read(15, 100.0)
+    late.read(13, 102.0)  # two seconds on and two lower: the same countdown
+    assert late.left(105.0) == 10.0
 
 
 def test_the_players_kill_shows_in_score_and_kda_and_is_one_event():

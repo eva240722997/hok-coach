@@ -12,12 +12,18 @@ would be.
 What it knows about the game is the guide of the player's role (`coach.knowledge`), sent
 ahead of everything that changes so the model's prompt cache holds it from call to call.
 A call names the cards it rests on, and an id that is not in the guide is dropped.
+
+The model is OpenAI's or Anthropic's, by its name: `gpt-...` goes through the OpenAI SDK
+(`OPENAI_API_KEY`), `claude-...` through the Anthropic SDK (`ant auth login`, or
+`ANTHROPIC_API_KEY`). Both are told the same thing and held to the same answer.
 """
 
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
+import os
 import time
 from dataclasses import dataclass, field
 
@@ -26,8 +32,9 @@ from .. import state as S
 from ..schema.state import GameState
 from . import knowledge as K
 
-MODEL = "claude-opus-5-5"
+MODEL = "gpt-6.2-sol"  # the user's choice of provider (2026-12-16); of its models the quickest and best grounded on the first games. `--model claude-opus-5-5` for Claude
 EFFORT = "low"  # the answer is one line and is wanted within the tick
+OPENAI = ("gpt-", "chatgpt-", "o1", "o3", "o4")  # model names that go to OpenAI
 MAX_TOKENS = 2000  # the model's thinking counts toward it
 TIMEOUT_S = 30.0
 EVERY_S = 5.0
@@ -36,7 +43,11 @@ MEMORY_S = 120.0  # how far back the coach is told what it said
 MEMORY_N = 8
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 WITH_FALLBACK = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}  # models whose declined requests the API can re-run on another
-PRICE = {  # $ per million tokens: input, output, cache read, cache write. List prices as of 2026-11-03, for the estimate shown beside a call
+PRICE = {  # $ per million tokens: input, output, cache read, cache write. List prices (OpenAI's as read 2026-12-16, Anthropic's as of 2026-11-03), for the estimate shown beside a call
+    "gpt-6.3-astra": (8.0, 40.0, 0.40, 10.0),
+    "gpt-6.2-sol": (2.0, 10.0, 0.10, 2.5),
+    "gpt-6.1-terra": (1.0, 5.0, 0.05, 1.25),
+    "gpt-6-luna": (0.10, 0.50, 0.01, 0.125),
     "claude-opus-5-5": (4.0, 20.0, 0.20, 5.0),
     "claude-fable-5-2": (8.0, 40.0, 0.20, 10.0),
     "claude-sonnet-5-5": (2.0, 10.0, 0.10, 2.5),
@@ -107,6 +118,26 @@ RULES = """你是《王者荣耀》的实时教练。玩家正在打一局游戏
 # 知识库
 
 """
+
+
+def provider(model: str) -> str:
+    return "openai" if model.startswith(OPENAI) else "anthropic"
+
+
+def signed_in(model: str) -> bool:
+    """Whether a way to sign the model's calls can be seen, without making one."""
+    from pathlib import Path
+
+    if provider(model) == "openai":
+        return bool(os.environ.get("OPENAI_API_KEY"))
+    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")) or (Path.home() / ".config" / "anthropic").is_dir()
+
+
+def sign_in(model: str) -> str:
+    """How to sign in for a model, in the player's words."""
+    if provider(model) == "openai":
+        return "设置环境变量 OPENAI_API_KEY，然后重启 hok serve。"
+    return "在终端运行 ant auth login（没有 ant 先 brew install anthropics/tap/ant），或者设置 ANTHROPIC_API_KEY，然后重启 hok serve。"
 
 
 def clock(g: float) -> str:
@@ -215,27 +246,66 @@ class Coach:
         self.client = client
         self.model = model
         self.effort = effort
+        self.provider = provider(model)
 
     def _client(self):
-        if self.client is None:
-            import anthropic  # here: nothing but a call to the model needs it
+        if self.client is None:  # made here: nothing but a call to the model needs the SDK or the credentials
+            if self.provider == "openai":
+                import openai
 
-            self.client = anthropic.Anthropic(timeout=TIMEOUT_S, max_retries=1)  # credentials from the environment or `ant auth login`
+                self.client = openai.OpenAI(timeout=TIMEOUT_S, max_retries=1)  # OPENAI_API_KEY
+            else:
+                import anthropic
+
+                self.client = anthropic.Anthropic(timeout=TIMEOUT_S, max_retries=1)  # the environment, or `ant auth login`
         return self.client
 
-    def request(self, game: Game, i: int, said: list[Said]) -> dict:
-        """The call to the model for state `i`. The rules and the guide come first and never change within a game."""
+    def parts(self, game: Game, i: int, said: list[Said]) -> tuple[str, str]:
+        """What the model is told at state `i`: the rules and the guide, the same all game, then the moment."""
         guide, _ = K.digest(game.role or K.GENERAL, game.hero)
+        return RULES + guide, turn(game, i, said)
+
+    def request(self, game: Game, i: int, said: list[Said]) -> dict:
+        """The call to the model for state `i`, as its SDK takes it. What never changes within a game comes first."""
+        fixed, now = self.parts(game, i, said)
+        if self.provider == "openai":
+            return {
+                "model": self.model,
+                # the rules and guide as the first message, not as `instructions`: from GPT-6.2 on those are put after the input, where nothing is cached
+                "input": [{"role": "developer", "content": fixed}, {"role": "user", "content": now}],
+                "reasoning": {"effort": self.effort},
+                "text": {"format": {"type": "json_schema", "name": "coach_call", "schema": ANSWER, "strict": True}},
+                "max_output_tokens": MAX_TOKENS,
+                "store": False,  # nothing of the game is kept on their side beyond the call
+                "prompt_cache_key": "hok-" + hashlib.sha1(fixed.encode()).hexdigest()[:16],  # separate accounting for each guide
+            }
         req: dict = {
             "model": self.model,
             "max_tokens": MAX_TOKENS,
-            "system": [{"type": "text", "text": RULES + guide, "cache_control": {"type": "ephemeral"}}],
-            "messages": [{"role": "user", "content": turn(game, i, said)}],
-            "output_config": {"effort": self.effort, "format": {"type": "json_schema", "schema": ANSWER}},
+            "system": [{"type": "text", "text": fixed, "cache_control": {"type": "ephemeral"}}],
+            "messages": [{"role": "user", "content": now}],
+            "output_config": {"effort": "low" if self.effort == "none" else self.effort, "format": {"type": "json_schema", "schema": ANSWER}},
         }
         if self.model in WITH_FALLBACK:  # a declined request is run again on the model Anthropic recommends, inside the same call
             req |= {"betas": [FALLBACK_BETA], "fallbacks": "default"}
         return req
+
+    def _send(self, req: dict) -> dict:
+        """One call: the answer's text, who answered, what it used, and why it stopped when that was not the end of the answer."""
+        if self.provider == "openai":
+            resp = self._client().responses.create(**req)
+            u = resp.usage
+            d = u.input_tokens_details if u else None
+            cached, wrote = (getattr(d, "cached_tokens", 0) or 0), (getattr(d, "cache_write_tokens", 0) or 0)  # both are counted inside input_tokens
+            usage = {"input": (u.input_tokens if u else 0) - cached - wrote, "cache_read": cached, "cache_write": wrote, "output": u.output_tokens if u else 0}
+            refused = any(getattr(c, "type", "") == "refusal" for item in resp.output if item.type == "message" for c in item.content)
+            cut = resp.status == "incomplete"
+            return {"text": resp.output_text, "model": resp.model, "usage": usage, "stopped": "refusal" if refused else "max_tokens" if cut else None}
+        resp = self._client().beta.messages.create(**req)
+        u = resp.usage
+        usage = {"input": u.input_tokens or 0, "cache_read": u.cache_read_input_tokens or 0, "cache_write": u.cache_creation_input_tokens or 0, "output": u.output_tokens or 0}
+        text = next((b.text for b in resp.content if b.type == "text"), "")
+        return {"text": text, "model": resp.model, "usage": usage, "stopped": resp.stop_reason if resp.stop_reason in ("refusal", "max_tokens") else None}
 
     def tick(self, game: Game, t: float, said: list[Said]) -> dict:
         """What the coach says at video time `t`. `said` gains the call when there is one."""
@@ -247,26 +317,23 @@ class Coach:
         said[:] = [x for x in said if x.g < now["g"]]  # after a jump back, what was said later was not said yet
         started = time.monotonic()
         try:
-            resp = self._client().beta.messages.create(**self.request(game, i, said))
+            got = self._send(self.request(game, i, said))
         except Exception as e:  # noqa: BLE001  every failure becomes a line in the coach's column, never a dead page
-            return out | _failure(e) | {"latency_s": round(time.monotonic() - started, 2)}
+            return out | _failure(e, self.model) | {"latency_s": round(time.monotonic() - started, 2)}
         out["latency_s"] = round(time.monotonic() - started, 2)
-        out["model"] = resp.model
-        u = resp.usage
-        usage = {"input": u.input_tokens or 0, "cache_read": u.cache_read_input_tokens or 0, "cache_write": u.cache_creation_input_tokens or 0, "output": u.output_tokens or 0}
-        out["usage"] = usage
+        out["model"] = got["model"]
+        usage = out["usage"] = got["usage"]
         p = PRICE.get(self.model)
         out["cost_usd"] = round((usage["input"] * p[0] + usage["output"] * p[1] + usage["cache_read"] * p[2] + usage["cache_write"] * p[3]) / 1e6, 5) if p else None
-        if resp.stop_reason == "refusal":
+        if got["stopped"] == "refusal":
             return out | {"error": "refusal", "message": "模型拒绝了这一次请求"}
-        text = next((b.text for b in resp.content if b.type == "text"), "")
         try:
-            a = json.loads(text)
+            a = json.loads(got["text"])
             call = str(a["call"]).strip()
             speak = bool(a["speak"]) and bool(call)
             cited = [str(c).strip().strip("[]") for c in a["cards"]]
         except (ValueError, KeyError, TypeError):
-            return out | {"error": "bad_answer", "message": "模型的回答读不出来" + ("（输出被截断）" if resp.stop_reason == "max_tokens" else "")}
+            return out | {"error": "bad_answer", "message": "模型的回答读不出来" + ("（输出被截断）" if got["stopped"] == "max_tokens" else "")}
         _, index = K.digest(game.role or K.GENERAL, game.hero)
         out |= {
             "speak": speak,
@@ -281,21 +348,20 @@ class Coach:
         return out
 
 
-def _failure(e: Exception) -> dict:
-    """An error from the SDK in the player's words."""
-    import anthropic
-
-    text = str(e)
-    if isinstance(e, TypeError) and "authentication" in text or isinstance(e, anthropic.AuthenticationError):
-        return {"error": "auth", "message": "没有可用的 Claude API 登录。在终端运行 ant auth login（没有 ant 先 brew install anthropics/tap/ant），或者设置 ANTHROPIC_API_KEY，然后重启 hok serve。"}
-    if "credit balance" in text:
-        return {"error": "credits", "message": "Claude API 账户余额不足，这次没有调用成功。"}
-    if isinstance(e, anthropic.RateLimitError):
+def _failure(e: Exception, model: str) -> dict:
+    """An error from either SDK in the player's words. The two name their errors alike."""
+    kind, text = type(e).__name__, str(e)
+    who = "OpenAI" if provider(model) == "openai" else "Claude"
+    if kind == "AuthenticationError" or (kind in ("TypeError", "OpenAIError") and ("authentication" in text or "api_key" in text)):
+        return {"error": "auth", "message": f"没有可用的 {who} API 登录。{sign_in(model)}"}
+    if "credit balance" in text or "insufficient_quota" in text:
+        return {"error": "credits", "message": f"{who} API 账户余额不足，这次没有调用成功。"}
+    if kind == "RateLimitError":
         return {"error": "rate_limit", "message": "调用太频繁，被限流了。把间隔调大一点。"}
-    if isinstance(e, anthropic.APITimeoutError):
+    if kind == "APITimeoutError":
         return {"error": "timeout", "message": f"模型 {TIMEOUT_S:.0f} 秒内没有答复。"}
-    if isinstance(e, anthropic.APIConnectionError):
-        return {"error": "network", "message": "连不上 Claude API，检查网络。"}
-    if isinstance(e, anthropic.APIStatusError):
-        return {"error": "api", "message": f"Claude API 返回错误 {e.status_code}：{text[:200]}"}
-    return {"error": "internal", "message": f"{type(e).__name__}: {text[:200]}"}
+    if kind == "APIConnectionError":
+        return {"error": "network", "message": f"连不上 {who} API，检查网络。"}
+    if hasattr(e, "status_code"):
+        return {"error": "api", "message": f"{who} API 返回错误 {e.status_code}：{text[:200]}"}
+    return {"error": "internal", "message": f"{kind}: {text[:200]}"}

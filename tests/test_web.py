@@ -24,8 +24,8 @@ class Quiet:
         said.append(A.Said(t, f"第{len(self.asked)}句"))
         return {"t": t, "speak": True, "call": said[-1].call}
 
-    def request(self, game, i, said):
-        return {"model": "test-model", "output_config": {"effort": "low"}, "system": [{"text": "规则和知识库"}], "messages": [{"content": f"战局 {game.states[i]['g']:.0f}，说过 {len(said)} 句"}]}
+    def parts(self, game, i, said):
+        return "规则和知识库", f"战局 {game.states[i]['g']:.0f}，说过 {len(said)} 句"
 
 
 @pytest.fixture

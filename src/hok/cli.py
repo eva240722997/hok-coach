@@ -235,9 +235,9 @@ def cmd_coach(args) -> int:
             return 1
         coach = agent.Coach(model=args.model, effort=args.effort)
         if args.dry:
-            req = coach.request(game, i, [])
-            print(f"model {req['model']}, effort {req['output_config']['effort']}; rules and guide: {len(req['system'][0]['text'])} characters (role {game.role or 'not known'}, hero {game.hero})\n")
-            print(req["messages"][0]["content"])
+            fixed, now = coach.parts(game, i, [])
+            print(f"model {coach.model}, effort {coach.effort}; rules and guide: {len(fixed)} characters (role {game.role or 'not known'}, hero {game.hero})\n")
+            print(now)
             continue
         out = coach.tick(game, game.states[i]["t"], [])
         print(json.dumps(out, ensure_ascii=False, indent=1))
@@ -483,8 +483,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for name, fn, text in (("coach", cmd_coach, "what the coach says at one moment of a game (after state)"), ("serve", cmd_serve, "the coach's page: the game plays, its state streams by, the coach speaks")):
         p = sub.add_parser(name, help=text)
-        p.add_argument("--model", default="claude-opus-5-5", help="the Claude model that coaches (default claude-opus-5-5)")
-        p.add_argument("--effort", default="low", choices=["low", "medium", "high", "xhigh", "max"], help="how hard it thinks; low keeps a call inside the tick")
+        p.add_argument("--model", default="gpt-6.2-sol", help="the model that coaches: gpt-... through OpenAI (OPENAI_API_KEY), claude-... through Anthropic (default gpt-6.2-sol)")
+        p.add_argument("--effort", default="low", choices=["none", "low", "medium", "high", "xhigh", "max"], help="how hard it thinks; low keeps a call inside the tick (none: only the GPT models that take it)")
         p.set_defaults(fn=fn)
         if name == "coach":
             p.add_argument("ids", nargs="+")

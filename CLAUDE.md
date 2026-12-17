@@ -26,6 +26,9 @@ order and which parts exist.
   call with the states up to that second only. The rules and the role's guide
   go first in the request and must stay byte-for-byte the same from call to
   call (the API caches them); anything that changes goes in the user message.
+  The model is a GPT one by default (`OPENAI_API_KEY`), a Claude one with
+  `--model claude-...`. A call to either spends the user's money: keep test
+  runs to a few ticks, and say afterwards what they cost.
 - Teaching videos are the knowledge base, not test material for the readers:
   `uv run hok subs <id>` reads the burned-in subtitles into `transcript.json`,
   `uv run hok script <id>` prints it, cards are written from it by the rules in

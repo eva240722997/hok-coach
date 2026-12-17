@@ -597,7 +597,7 @@ One engine, three ways to use it.
 | Mode | Input | Output | Needs |
 |---|---|---|---|
 | Playbook | Knowledge base | Study guide per role and hero | 6.1 only |
-| Replay | A recorded game and its `state.jsonl` | The calls a live coach would have made, in a page beside the video | Fusion, and a Claude API sign-in |
+| Replay | A recorded game and its `state.jsonl` | The calls a live coach would have made, in a page beside the video | Fusion, and an OpenAI key or a Claude API sign-in |
 | Review | Recording of your game | Timestamped moments: what happened, what the cards say, what pros do, and the two or three habits that cost most | Perception on your footage |
 | Live | Screen during play | Spoken short calls | Review working well first |
 
@@ -630,13 +630,38 @@ What the model is given, and what it answers:
   killed whom) and that top and bot are the minimap's, not clash and farm.
 
 Not built: rule triggers (every call goes through the model), retrieval finer
-than role and hero (the whole guide is sent each time), pro cases. The model is
-Claude Opus 5.5 at low effort unless `--model` says otherwise; a request the
-model declines is run again by the API on the model Anthropic recommends
-(`fallbacks: "default"`). What goes to the API is text only: the state and the
-guide. Checked so far against the SDK over a test transport (the request it
-sends, the answers it accepts and refuses); no call has reached the model yet,
-and whether the calls are any good is for the player to judge in the page.
+than role and hero (the whole guide is sent each time), pro cases.
+
+The model is OpenAI's `gpt-6.2-sol` at low effort, by the user's choice of
+provider (2026-12-16: "use gpt model"; the key is `OPENAI_API_KEY`). `--model`
+takes another GPT model, or a Claude one (`claude-...`), which goes through the
+Anthropic SDK and where a request the model declines is run again by the API
+on the model Anthropic recommends (`fallbacks: "default"`). Both are told the
+same thing and held to the same answer. What goes out is text only, the state
+and the guide, and OpenAI is asked not to keep the call (`store: false`).
+
+Measured on 2026-12-16 with real calls on the three games:
+
+| Model, effort | A call, guide cached | A call costs | A 16-minute game, every 5 s | What it said in 8 ticks in a row |
+|---|---|---|---|---|
+| `gpt-6.2-sol`, low | 1.8 to 3.3 s (2.3 median) | about $0.007 | about $1.3 | spoke 3 times, cited cards that fit |
+| `gpt-6.1-terra`, none | 2.4 to 4.9 s (3.7 median) | about $0.0035 | about $0.7 | spoke 6 times |
+| `gpt-6.1-terra`, low | 4.3 to 7.6 s (5.2 median) | about $0.0035 | about $0.7 | spoke 3 times |
+| `gpt-6-luna`, low | 1.2 to 5.2 s (1.9 median) | about $0.0006 | about $0.1 | spoke 6 times; named the river monster 暴君, which the state does not say |
+
+The first call of a guide writes the cache: 3 to 13 s, and $0.04 to $0.10.
+The Claude path is checked against the SDK over a test transport only: no call
+has reached a Claude model. The costs are from the token counts of the answers
+at list prices, not from a bill.
+
+Two things these first calls found. From GPT-6.2 on, top-level `instructions`
+are placed after the input, where nothing is cached: eight calls in a row cost
+ten times what they should, so the rules and guide go as the first message of
+the input. And a mark the minimap reader read as a steady "6" beside the lower
+river pit made every model announce the river monster again and again, which
+is why the fusion now believes a countdown only once it ticks down with the
+clock (section 10, step 5). Whether the calls are good coaching is for the
+player to judge in the page: nobody has yet.
 
 Review finds moments worth discussing by itself: deaths, lost objectives, long
 stretches away from where pros stand at that time, triggers that fired.
@@ -936,7 +961,7 @@ no such problem, and practice or custom matches are the place to try live mode.
 | 2 | Teaching distillation | First playbook for your role from your teaching videos. Built: subtitle reader and transcripts for the twenty teaching videos (`hok subs`), card format and its check (`docs/CARDS.md`, `hok cards`), cards for all twenty videos and a playbook for each of the four roles plus a general one (`hok playbook`). Cards and playbooks are local files (`kb/cards/`, `kb/playbook/`), not in the repository |
 | 3 | Minimap | Ten hero tracks, towers, camps, objectives per game. Started first at the user's request. Built: finding the minimap in a video, hero detection, team and identity, and the layers under the avatars (towers with health state, camps, buffs, river monsters, minion waves: `hok map`), each scored on checked real frames (section 8). Not built: tracking through stacks, broadcast layouts |
 | 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player; the ten heroes; the player's respawn times; cooldowns on the global client. **Stopped here by the user's decision (2026-12-16):** pop-up text, scoreboard details, shop and end screen are not built |
-| 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. Built: `uv run hok state <id>` (`hok.state`) writes `state.jsonl`, one GameState a second, from `hud.json`, `minimap.json`, `timers.json` and the roster; `--at 6:40` prints one in a few lines. A state holds only what was read at its moment or before (an enemy off the map keeps its last place and the age of the sighting; a tower is down after five readings in a row, about 4 s after it fell; where the reader names one hero at two places the one beside its last place is taken, and a jump across the map counts once it is seen twice, which removed every there-and-back flicker in the three games and left 22, 87 and 34 jumps of a tracked hero to somewhere other than its base, unexplained), except that the clock, score, K/D/A and gold are the readers' cleaned values and the game clock comes from a timeline fitted to the whole video. Checked against the readers' own outputs on the three games that have both readings: the kill events equal the final score and the player's own kills and deaths in all three (36-12, 22-10, 23-23), and the eleven tower falls of one game sit at the reader's own times. Not checked against hand-labelled frames. Lanes and pits are named as the minimap draws them (top, bot): the side, and so which is the clash lane, is not read. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |
+| 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. Built: `uv run hok state <id>` (`hok.state`) writes `state.jsonl`, one GameState a second, from `hud.json`, `minimap.json`, `timers.json` and the roster; `--at 6:40` prints one in a few lines. A state holds only what was read at its moment or before (an enemy off the map keeps its last place and the age of the sighting; a tower is down after five readings in a row, about 4 s after it fell; where the reader names one hero at two places the one beside its last place is taken, and a jump across the map counts once it is seen twice, which removed every there-and-back flicker in the three games and left 22, 87 and 34 jumps of a tracked hero to somewhere other than its base, unexplained; a countdown beside a camp or a pit counts once two readings fall by as much as the clock moved, after which the 24 countdowns believed in one game are the 24 of the reader's own summary, each within 2 s), except that the clock, score, K/D/A and gold are the readers' cleaned values and the game clock comes from a timeline fitted to the whole video. Checked against the readers' own outputs on the three games that have both readings: the kill events equal the final score and the player's own kills and deaths in all three (36-12, 22-10, 23-23), and the eleven tower falls of one game sit at the reader's own times. Not checked against hand-labelled frames. Lanes and pits are named as the minimap draws them (top, bot): the side, and so which is the clash lane, is not read. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |
 | 6 | Pro cases + review mode | Review report on one of your own games. Built ahead of it, at the user's request (2026-12-16): the coach in replay mode, section 7 |
 | 7 | Live | Spoken calls in a practice match |
 
@@ -963,7 +988,7 @@ those parts of the screen; they are a record of what is there, not a plan.
 | Storage | JSON lines, Parquet, DuckDB for queries | |
 | Contracts | Pydantic | `src/hok/schema` |
 | Knowledge base | YAML files in `kb/` | Readable and diffable by hand |
-| Reasoning | Claude API (`anthropic` SDK), prompt caching, JSON held to a schema | Sections 6.3 and 7 |
+| Reasoning | For the coach, OpenAI API (`openai` SDK, Responses) by default or Claude API (`anthropic` SDK); prompt caching, JSON held to a schema | Sections 6.3 and 7 |
 | Coach's page | FastAPI and uvicorn on 127.0.0.1, one HTML file, no build step | `hok.web` |
 | Reference data | Official hero, item and spell lists and avatars (`hok assets`); `kb/heroes.csv` maps them to global-version names | 140 heroes, 115 items, 12 spells, 140 avatars, 32 global icons that differ |
 

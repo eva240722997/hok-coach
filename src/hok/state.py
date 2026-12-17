@@ -62,6 +62,8 @@ RIVER_HALF = 0.1  # x + y this close to 1 is the river: it runs corner to corner
 TRACK_S = 3.0  # a sighting this recent says where to look for the hero next
 JUMP = 0.15  # further than this from a sighting up to TRACK_S old is a jump: believed once it is seen twice
 CONFIRM = 0.08  # a second sighting this close to the first one after a jump confirms it
+COUNT_GAP_S = 4.0  # readings of a countdown this far apart are compared with each other
+COUNT_TOL_S = 1.0  # how far a countdown may be off the clock and still be the same countdown
 
 
 def _obs(v, conf: float, age: float, src: str) -> Obs:
@@ -120,6 +122,34 @@ def lanes_pov() -> dict[str, list[list[float]]]:
     return {name: [[round(x, 3), round(1 - y, 3)] for x, y in path] for name, path in LANES.items()}
 
 
+class Countdown:
+    """A countdown read beside a camp or a pit, believed once it ticks down with the clock.
+
+    The digits are small: a number is sometimes read without its first digit, and a mark
+    that is no countdown is sometimes read as the same number for seconds on end. So one
+    reading is not believed. Two that fall by as much as the clock moved are; and while
+    a believed countdown is running, it takes three such readings to replace it.
+    """
+
+    def __init__(self) -> None:
+        self.line: tuple[int, float] | None = None  # the believed countdown: a value and the game time it was read at
+        self.seen: list[tuple[int, float]] = []  # recent readings that are not on it
+
+    def left(self, g: float) -> float | None:
+        return self.line[0] - (g - self.line[1]) if self.line else None
+
+    def read(self, n: int, g: float) -> None:
+        left = self.left(g)
+        if left is not None and abs(left - n) <= COUNT_TOL_S + 0.5:
+            self.line, self.seen = (n, g), []
+            return
+        self.seen = [(m, at) for m, at in self.seen if g - at <= COUNT_GAP_S]
+        agree = [(m, at) for m, at in self.seen if m > n and abs((m - n) - (g - at)) <= COUNT_TOL_S]
+        self.seen.append((n, g))
+        if len(agree) >= (2 if left is not None and left > 0 else 1):
+            self.line, self.seen = (n, g), []
+
+
 class Fuser:
     """Carries what is known from tick to tick of one match."""
 
@@ -137,7 +167,7 @@ class Fuser:
         self.run: dict[str, tuple[str, int, float]] = {}  # a place's current run of equal readings: value, length, start (game s)
         self.stable: dict[str, str] = {}  # the state a place has settled in
         self.fallen: dict[str, float] = {}  # tower -> game time it fell
-        self.count: dict[str, tuple[int, float]] = {}  # countdown read at a place and when (game s)
+        self.count: dict[str, Countdown] = {}  # the countdown beside a camp or a pit
         self.lanes: dict[str, tuple[float, list[float], list[float]]] = {}
         self.events: list[Event] = []
         self.unknown = 0  # heroes the minimap reader named that are not in the roster
@@ -195,7 +225,7 @@ class Fuser:
                 elif value == "down":
                     self.event(EventType.CAMP_TAKEN, since, t, detail={"camp": name}, sources=["minimap"])
         for name, v in (f.get("count") or {}).items():
-            self.count[name] = (int(v), g)
+            self.count.setdefault(name, Countdown()).read(int(v), g)
         for lane, dots in (f.get("lanes") or {}).items():
             if dots["ally"] or dots["enemy"]:
                 self.lanes[lane] = (t, dots["ally"], dots["enemy"])
@@ -260,23 +290,21 @@ class Fuser:
         towers, camps, objectives, low = [], [], [], []
         for name, (v, at) in self.site.items():
             age = t - at
-            left = None
-            if name in self.count:
-                n, read_g = self.count[name]
-                left = n - (g - read_g)
+            left = self.count[name].left(g) if name in self.count else None
+            read = round(g - self.count[name].line[1], 1) if left is not None else 0.0
             kind = self.kinds.get(name, "tower")
             if kind == "river":
                 icon = v.split(":")[0]
                 stable = self.stable.get(name, v).endswith(":alive")
                 o = Objective(kind=f"{name}:{icon}", alive=_obs(stable, 0.8, age, "minimap"))
                 if left is not None and left > 0 and not stable:
-                    o.spawn_in_s = Obs(v=round(left, 1), conf=0.8, state=Vis.INFERRED, age_s=round(g - self.count[name][1], 1), src="minimap.countdown")
+                    o.spawn_in_s = Obs(v=round(left, 1), conf=0.8, state=Vis.INFERRED, age_s=read, src="minimap.countdown")
                 objectives.append(o)
             elif kind in ("camp", "buff"):
                 up = self.stable.get(name, v) == "up"
                 c = Camp(id=name, alive=_obs(up, 0.8, age, "minimap"))
                 if left is not None and left > 0 and not up:
-                    c.respawn_in_s = Obs(v=round(left, 1), conf=0.8, state=Vis.INFERRED, age_s=round(g - self.count[name][1], 1), src="minimap.countdown")
+                    c.respawn_in_s = Obs(v=round(left, 1), conf=0.8, state=Vis.INFERRED, age_s=read, src="minimap.countdown")
                 camps.append(c)
             else:
                 team, lane, tier = _tower(name)

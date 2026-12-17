@@ -1,7 +1,8 @@
 """The coach's page: a recorded game plays, its state streams by on the left, the coach speaks on the right.
 
     uv run hok serve                 # http://127.0.0.1:8791
-    uv run hok serve --model claude-haiku-5-5 --effort low
+    uv run hok serve --model gpt-6.2-sol          # another GPT model
+    uv run hok serve --model claude-opus-5-5      # Claude instead (needs its own sign-in)
 
 The browser plays the video and is the clock. Each second it shows the state of that
 second (the short form of `state.jsonl`), and every few seconds it asks the coach for a
@@ -9,12 +10,12 @@ call. The coach is asked with a video time and builds what it tells the model fr
 states up to that time, so the page cannot hand it anything from later in the game.
 
 It listens on this machine only. The videos it plays are the user's study material and
-stay here; what goes to the model is text: the state, and the guide of the player's role.
+stay here; what goes to the model (OpenAI's or Anthropic's, by its name) is text: the
+state, and the guide of the player's role.
 """
 
 from __future__ import annotations
 
-import os
 import re
 import threading
 from pathlib import Path
@@ -41,15 +42,6 @@ class Tick(BaseModel):
     video_id: str
     t: float
     role: str | None = None
-
-
-def credentials() -> str | None:
-    """Where the SDK would find a way to sign its calls, as far as can be seen without making one."""
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return "api_key"
-    if os.environ.get("ANTHROPIC_AUTH_TOKEN"):
-        return "auth_token"
-    return "profile" if (Path.home() / ".config" / "anthropic").is_dir() else None
 
 
 def create_app(coach: A.Coach | None = None) -> FastAPI:
@@ -120,7 +112,7 @@ def create_app(coach: A.Coach | None = None) -> FastAPI:
 
     @app.get("/api/coach/status")
     def status():
-        return {"model": coach.model, "effort": coach.effort, "every_s": A.EVERY_S, "credentials": credentials(), "roles": K.ROLE_NAME, "guides": {r: K.books(r) for r in K.ROLE_NAME}}
+        return {"model": coach.model, "effort": coach.effort, "every_s": A.EVERY_S, "signed_in": A.signed_in(coach.model), "sign_in": A.sign_in(coach.model), "roles": K.ROLE_NAME, "guides": {r: K.books(r) for r in K.ROLE_NAME}}
 
     @app.post("/api/coach/tick")
     def tick(req: Tick):
@@ -138,8 +130,8 @@ def create_app(coach: A.Coach | None = None) -> FastAPI:
         i = g.at(t)
         if i is None:
             raise HTTPException(409, "no game on screen yet at that time")
-        req = coach.request(g, i, [x for x in said.get(session, []) if x.g < g.states[i]["g"]])
-        return "\n".join([f"model: {req['model']}    effort: {req['output_config']['effort']}", "", "======== 每次都变的部分（这一刻的战局） ========", "", req["messages"][0]["content"], "", "======== 不变的部分（规则和知识库，模型会缓存） ========", "", req["system"][0]["text"]])
+        fixed, now = coach.parts(g, i, [x for x in said.get(session, []) if x.g < g.states[i]["g"]])
+        return "\n".join([f"model: {coach.model}    effort: {coach.effort}", "", "======== 每次都变的部分（这一刻的战局） ========", "", now, "", "======== 不变的部分（规则和知识库，模型会缓存） ========", "", fixed])
 
     return app
 

@@ -148,7 +148,7 @@ async function init() {
   $("onlyCalls").checked = localStorage.getItem("hok.onlyCalls") === "1";
   $("coach").classList.toggle("only-calls", $("onlyCalls").checked);
   const ready = st.videos.filter(v => v.ready);
-  if (!st.status.credentials) notice(`还没有 Claude API 的登录，教练一栏会报错（左边的战局不受影响）。在终端运行 <code>ant auth login</code>（没有 ant 先 <code>brew install anthropics/tap/ant</code>），或者设置 <code>ANTHROPIC_API_KEY</code>，然后重启 <code>hok serve</code>。`);
+  if (!st.status.signed_in) notice(`教练用的模型（${esc(st.status.model)}）还没有登录，教练一栏会报错（左边的战局不受影响）。${esc(st.status.sign_in)}`);
   if (!ready.length) { notice(`库里还没有处理好的对局。先运行：<code>${esc((st.videos[0] || { todo: ["uv run hok get <链接> --kind my_game"] }).todo.join(" && "))}</code>`); return; }
   const want = localStorage.getItem("hok.video");
   $("video").value = (ready.find(v => v.id === want) || ready[0]).id;
