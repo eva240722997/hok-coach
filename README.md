@@ -17,6 +17,7 @@ uv run hok get https://www.youtube.com/watch?v=EeYQtAfxW8k      # a strong playe
 uv run hok get <link> --kind teaching --role mid --hero 张良     # say what it is while fetching
 uv run hok get <link> --from 2:10 --to 18:30                    # only that part of a long video
 uv run hok get <link> <link> <link>                             # several at once; --playlist takes a whole playlist
+uv run hok get <link> <link> --kind auto                        # guess teaching or pro_pov from each title; fix a wrong guess with hok tag
 ```
 
 It takes the sharpest picture up to 1080p at the highest frame rate, with
@@ -58,6 +59,7 @@ browser sign-in is used unless you pass `--cookies-from-browser chrome`.
 uv run hok list                                   # the library
 uv run hok add <file> --kind teaching             # one local video, file left in place
 uv run hok tag <id> --role jungle --hero 镜        # what a video is about
+uv run hok tag <id> --kind teaching               # it was filed under the wrong kind: moves it and its checked frames to the new id
 uv run hok prep <id> --force                      # redo audio and previews
 uv run hok assets                                 # official hero / item / spell lists and avatars
 ```
@@ -91,16 +93,16 @@ class. Checked real frames and their labels live in `data/golden/minimap/<id>/`.
 ## Clock, score, K/D/A, gold and the ten heroes
 
 One command per video finds the HUD, reads the ten heroes off the loading
-screen, reads the four always-on numbers twice a second and fits game time to
-video time, then looks for countdowns:
+screen or the scoreboard, reads the four always-on numbers twice a second and
+fits game time to video time, then looks for countdowns:
 
 ```sh
 uv run hok hud <id>            # or --all; --no-timers skips the countdown search; --lang zh-Hans en-US for the mainland client
 ```
 
 It writes, next to the video: `timeline.json` (which stretch of video is which
-stretch of game time; cuts, a second match and a frozen picture each start a
-new stretch), `hud.json` (every reading, the cleaned series, and each step of
+stretch of game time; cuts, a second match, a frozen picture and a stretch
+played faster than the game each start a new stretch), `hud.json` (every reading, the cleaned series, and each step of
 the score and of the player's K/D/A with its time), `screen_text.json` (all
 text on screen once a second) and `timers.json` (the player's respawns, and
 every place on screen that counts down: cooldown buttons, teammates' respawn
@@ -111,7 +113,7 @@ The parts, each runnable on its own:
 
 ```sh
 uv run python -m hok.hud.layout <id> --show out.png    # where the clock, score, K/D/A and gold sit in this video
-uv run python -m hok.hud.roster <id>                   # the ten heroes and the player's own, from the loading screen
+uv run python -m hok.hud.roster <id>                   # the ten heroes and the player's own, per match: loading screen, else scoreboard (needs the text sweep); --redo
 uv run python -m hok.hud.read <id>                     # read the whole video; --refit keeps the readings and only fits again
 uv run python -m hok.hud.review <id> --n 32            # sample frames, pre-label them, draw check sheets for a person
 uv run python -m hok.hud.score                         # score the digit reader on the hand-checked frames
@@ -120,8 +122,8 @@ uv run python -m hok.hud.digits train --epochs 40          # digit reader v1, sy
 uv run python -m hok.hud.digits_real build                 # real HUD rows, labelled by the game's rules
 uv run python -m hok.hud.digits_real train --name hud_digits_v2   # v2: v1 + the real rows
 uv run python -m hok.hud.screen_text <id>              # all text on screen, once a second
-uv run python -m hok.hud.timers <id>                   # countdowns: own respawn, cooldown buttons, respawn slots
-uv run python -m hok.hud.timers <id> --review          # check sheet of the cooldown buttons
+uv run python -m hok.hud.timers <id>                   # countdowns: own respawn, cooldown buttons, respawn slots; --text-only leaves the digit reader out
+uv run python -m hok.hud.timers <id> --review          # check sheet of the cooldown buttons; --seed N draws other moments (a sheet looked at while fixing is spent)
 uv run python -m hok.hud.timers --score                # score cooldowns on the hand-checked sheets
 uv run pytest -q                                       # the timeline and cleaning rules
 ```

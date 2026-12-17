@@ -9,7 +9,7 @@ import subprocess
 from datetime import date, datetime
 from pathlib import Path
 
-from .paths import INBOX, VIDEOS
+from .paths import DATA, INBOX, VIDEOS
 from .schema.video import ID_PREFIX, Probe, Source, StageRecord, VideoKind, VideoMeta
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".flv", ".webm", ".m4v", ".ts", ".avi"}
@@ -77,6 +77,33 @@ def all_videos() -> list[VideoMeta]:
         return []
     metas = [load(p.parent.name) for p in VIDEOS.glob("*/meta.json")]
     return sorted(metas, key=lambda m: m.added_at)
+
+
+def set_kind(meta: VideoMeta, kind: VideoKind) -> VideoMeta:
+    """Change what a video is. Its id starts with its kind, so its folder and its checked frames move with it."""
+    if kind is meta.kind:
+        return meta
+    old_id = meta.id
+    new_id = f"{ID_PREFIX[kind]}_{old_id.split('_', 1)[1]}"
+    if video_dir(new_id).exists():
+        raise FileExistsError(f"{new_id} is already in the library")
+    video_dir(old_id).rename(video_dir(new_id))
+    moved = [video_dir(new_id)]
+    for checked in (DATA / "golden").glob(f"*/{old_id}"):
+        moved.append(checked.rename(checked.with_name(new_id)))
+    meta.id, meta.kind = new_id, kind
+    save(meta)
+    rename_inside(moved, old_id, new_id)
+    return meta
+
+
+def rename_inside(folders: list[Path], old_id: str, new_id: str) -> None:
+    """The stage outputs and check sheets of a video carry its id: write the new one into them."""
+    for folder in folders:
+        for f in folder.glob("*.json"):
+            text = f.read_text(encoding="utf-8")
+            if f'"{old_id}"' in text:
+                f.write_text(text.replace(f'"{old_id}"', f'"{new_id}"'), encoding="utf-8")
 
 
 def mark_stage(meta: VideoMeta, stage: str, params: dict, outputs: dict) -> None:

@@ -36,6 +36,15 @@ def cmd_inbox(args) -> int:
     return 1 if failed else 0
 
 
+TEACHING_WORDS = ("guide", "tutorial", "how to", "tips", "explained", "coach", "learn", "教学", "教程", "思路", "攻略", "讲解", "技巧", "细节", "复盘")
+
+
+def guess_kind(title: str) -> str:
+    """Teaching if the title says so, else a player's own screen. A guess: `hok get --kind` overrides it."""
+    low = title.lower()
+    return "teaching" if any(w in low for w in TEACHING_WORDS) else "pro_pov"
+
+
 def cmd_get(args) -> int:
     """Download each link, register it, tag it, prepare it."""
     try:
@@ -47,9 +56,14 @@ def cmd_get(args) -> int:
     failed = 0
     for url in urls:
         try:
+            kind = args.kind
+            if kind == "auto":
+                seen = fetch.look(url, cookies_from_browser=args.cookies_from_browser).get("title") or ""
+                kind = guess_kind(seen)
+                print(f"kind: {kind}, from the title: {seen}", flush=True)
             meta, created = fetch.fetch(
                 url,
-                VideoKind(args.kind),
+                VideoKind(kind),
                 title=args.title if len(urls) == 1 else None,
                 max_height=args.max_height,
                 start=start,
@@ -104,6 +118,8 @@ def cmd_prep(args) -> int:
 
 def cmd_tag(args) -> int:
     meta = library.load(args.id)
+    if args.kind:
+        meta = library.set_kind(meta, VideoKind(args.kind))
     if args.role:
         meta.role = args.role
     if args.hero:
@@ -143,6 +159,12 @@ def cmd_assets(args) -> int:
     return 0
 
 
+def _say_roster(r: dict) -> None:
+    for m in r.get("matches") or [r]:
+        which = f"match {m['match']} " if "match" in m else ""
+        print(f"  {which}heroes ({r['source'].replace('_', ' ')}): {' '.join(h or '?' for h in m['ally'])} (me: {m['me'] or '?'}) vs {' '.join(h or '?' for h in m['enemy'])}")
+
+
 def cmd_hud(args) -> int:
     """Find the HUD, read the ten heroes off the loading screen, read the numbers, fit the timeline."""
     from .hud import layout, read, roster  # here, not at the top: these load the models and the text recogniser
@@ -152,12 +174,14 @@ def cmd_hud(args) -> int:
         print(f"{meta.id}: HUD found (clock in {lay.frames_in_game}/{lay.frames_checked} sampled frames{'' if lay.gold else ', gold not found'})")
         r = roster.roster_for(meta.id, redo=args.redo)
         if r:
-            print(f"  heroes: {' '.join(h or '?' for h in r['ally'])} (me: {r['me'] or '?'}) vs {' '.join(h or '?' for h in r['enemy'])}")
+            _say_roster(r)
         else:
-            print("  heroes: no loading screen in this video")
+            print("  heroes: no loading screen read; the scoreboard is tried after the text sweep")
         res = read.run(meta.id, args.fps)
         for m in res["timeline"]["matches"]:
-            print(f"  match {m['match']}: starts at video {_fmt_duration(m['game_start_video_s'])}, clock reaches {_fmt_duration(m['last_clock_s'])}, {len(m['segments'])} stretch(es)" + (f", picture frozen for {m['frozen_s']:.0f} s" if m["frozen_s"] else ""))
+            start = m["game_start_video_s"]
+            began = "only a frozen picture" if start is None else f"starts at video {_fmt_duration(start)}" if start >= 0 else "already running when the video (or the clip) begins"
+            print(f"  match {m['match']}: {began}, clock reaches {_fmt_duration(m['last_clock_s'])}, {len(m['segments'])} stretch(es)" + (f", picture frozen for {m['frozen_s']:.0f} s" if m["frozen_s"] else ""))
         print("  read rate in game:", res["read_rate_in_game"])
         if args.no_timers:
             continue
@@ -170,7 +194,13 @@ def cmd_hud(args) -> int:
             kinds[z["kind"]] = kinds.get(z["kind"], 0) + 1
         print("  countdown places:", ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())) or "none")
         if own:
-            print("  own respawns:", ", ".join(f"{r['seconds']:.0f} s at video {_fmt_duration(r['death_t'])}" for r in own["respawns"]))
+            print("  own respawns:", ", ".join(f"{'at least ' if r.get('death_in_cut') else ''}{r['seconds']:.0f} s at video {_fmt_duration(r['death_t'])}" for r in own["respawns"]))
+        if not r:  # the sweep is there now, and with it the scoreboard frames
+            r = roster.roster_for(meta.id)
+            if r:
+                _say_roster(r)
+            else:
+                print("  heroes: no scoreboard with hero names in this video either")
     return 0
 
 
@@ -189,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
         "A link already in the library is not downloaded again.",
     )
     p.add_argument("urls", nargs="+", metavar="link")
-    p.add_argument("--kind", choices=KINDS, default="pro_pov", help="what the video is (default: pro_pov, a strong player's own screen)")
+    p.add_argument("--kind", choices=[*KINDS, "auto"], default="pro_pov", help="what the video is (default: pro_pov, a strong player's own screen); auto guesses teaching or pro_pov from each title")
     p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam"])
     p.add_argument("--hero", action="append", help="hero played or taught; repeat for several")
     p.add_argument("--title", help="title to store instead of the site's (one link only)")
@@ -227,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("tag", help="record what a video is about")
     p.add_argument("id")
+    p.add_argument("--kind", choices=KINDS, help="what the video is; its id changes with it (pov_1a2b... becomes teach_1a2b...)")
     p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam"])
     p.add_argument("--hero", action="append")
     p.add_argument("--patch")

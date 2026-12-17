@@ -259,12 +259,12 @@ def main() -> None:
     if args.ally and args.enemy and args.me:
         allowed = {"ally": args.ally, "enemy": args.enemy, "self": [args.me]}
     elif not allowed and not args.no_roster:
-        from ..hud.roster import roster_for  # the loading screen names the ten heroes
+        from ..hud.roster import expand, roster_for  # the loading screen or the scoreboard names the ten heroes
 
         r = roster_for(args.video_id)
         if r and r["me"] and all(r["ally"]) and all(r["enemy"]):
-            allowed = {"ally": [h for h in r["ally"] if h != r["me"]], "enemy": r["enemy"], "self": [r["me"]]}
-            print("heroes from the loading screen:", " ".join(r["ally"]), "|", " ".join(r["enemy"]), "| me:", r["me"])
+            allowed = {"ally": expand([h for h in r["ally"] if h != r["me"]]), "enemy": expand(r["enemy"]), "self": expand([r["me"]])}
+            print(f"heroes from the {r['source'].replace('_', ' ')}:", " ".join(r["ally"]), "|", " ".join(r["enemy"]), "| me:", r["me"])
     prelabel(args.video_id, box, args.every, allowed, args.det, args.id, args.tag)
 
 

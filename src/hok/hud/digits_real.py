@@ -71,6 +71,8 @@ def truths(video_id: str) -> dict[float, dict]:
             continue
         if seg.get("frozen"):
             clock = {seg["clock_s"]}
+        elif "knots" in seg:
+            continue  # played at another speed: game time is known to about a second there, too loosely to vouch for a clock reading
         else:
             slack = seg["offset_err_s"] + 0.05  # the start is known this closely, so near a tick two seconds are possible
             clock = {int(np.floor(c["game_s"] - slack)), int(np.floor(c["game_s"] + slack))}

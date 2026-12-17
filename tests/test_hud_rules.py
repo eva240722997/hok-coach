@@ -108,3 +108,36 @@ def test_changes_lists_each_step_once():
     steps = changes(clean(recs, tl))
     assert [(s["field"], s["to"]) for s in steps] == [("score", [1, 0]), ("kda", [1, 0, 0])]
     assert all(s["t"] == 8.0 for s in steps)
+
+
+def test_a_misread_just_before_a_cut_does_not_hide_what_follows():
+    def clock_at(t: float) -> int:
+        if t < 40:
+            return math.floor(t - 10.0) if t >= 10 else None
+        if t == 40.0:
+            return 26  # one wrong reading (the clock shows 30), then the video cuts ahead by 50 seconds
+        return math.floor(t - 10.0) + 50
+
+    tl = fit_timeline(records(clock_at), 2.0)
+    (match,) = tl["matches"]
+    assert [(g["clock_start"], g["clock_end"]) for g in match["segments"]] == [(0, 29), (80, 159)]
+
+
+def test_gold_with_its_last_digit_covered_is_dropped_and_a_purchase_is_not():
+    covered = [228, 230, 233, 23, 23, 23, 23, 24, 24, 24, 241, 243]  # a panel hides the last digit for three seconds
+    assert _no_spikes(covered) == [228, 230, 233, None, None, None, None, None, None, None, 241, 243]
+    bought = [228, 230, 233, 23, 25, 27, 29, 31, 33, 36, 38, 40]  # an item bought: gold goes on from the new value
+    assert _no_spikes(bought) == bought
+
+
+def test_a_sped_up_video_keeps_game_time_within_a_second():
+    # the match starts at video 10 s and plays at 1.2 times real speed, then cuts ahead by 100 game seconds at video 70 s
+    def game(t: float) -> float:
+        return 1.2 * (t - 10.0) + (100.0 if t >= 70.0 else 0.0)
+
+    tl = fit_timeline(records(lambda t: math.floor(game(t)) if t >= 10 else None), 2.0)
+    (match,) = tl["matches"]
+    assert [("knots" in g) for g in match["segments"]] == [True, True]
+    for t in (12.0, 30.25, 69.0, 71.0, 100.5, 118.0):
+        assert abs(game_time(tl, t)[1] - game(t)) <= 1.0, t
+    assert abs(match["game_start_video_s"] - 10.0) <= 1.0

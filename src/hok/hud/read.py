@@ -119,70 +119,92 @@ def read_video(video_id: str, fps: float = 2.0, reader: DigitReader | None = Non
 # ---- timeline ----
 
 
+MAX_RATE = 4.0  # a clock that runs more than four times faster than the video has been cut, not sped up
+FROZEN_S = 3.0  # one clock value on screen this long is a picture standing still, at any playback speed down to a third
+
+
+def _steady(a: tuple[float, int], b: tuple[float, int]) -> bool:
+    """Can reading `b` follow reading `a` with no cut between them? The clock never goes back and never leaps."""
+    return 0 <= b[1] - a[1] <= MAX_RATE * (b[0] - a[0]) + 1
+
+
+def _running(piece: list[tuple[float, int]], fps: float) -> dict:
+    """One uncut stretch as a segment: real time if every reading fits one start, else the clock's own steps."""
+    seg = {"video_start": piece[0][0], "video_end": piece[-1][0], "clock_start": piece[0][1], "clock_end": piece[-1][1], "samples": len(piece)}
+    # The clock shows floor(t - start), so a true t - clock lies in [start, start + 1): the start is
+    # between the largest one minus 1 and the smallest one. Misreads sit outside that band, so
+    # only values that many samples share are used.
+    vals, counts = np.unique(np.round([t - c for t, c in piece], 3), return_counts=True)
+    common = vals[counts >= max(2, 0.05 * len(piece))]
+    common = common if len(common) else vals
+    lo, hi = float(common.max() - 1), float(common.min())
+    start = (lo + hi) / 2
+    agree = float(np.mean([int(np.floor(t - start + 1e-6)) == c or int(np.floor(t - start - 1e-6)) == c for t, c in piece]))
+    if agree >= 0.95 and hi - lo >= -1.0 / fps:
+        return seg | {"offset_s": round(start, 3), "offset_err_s": round(abs(hi - lo) / 2, 3), "agree": round(agree, 4)}
+    # Played faster or slower than real time (teaching videos are often sped up, and not evenly).
+    # No rate is assumed: each time the clock steps to a new second the game time is that second,
+    # and between two steps it is read off the straight line through them.
+    knots = [(piece[0][0], piece[0][1] + 0.5)]
+    for (t0, c0), (t1, c1) in zip(piece, piece[1:]):
+        if c1 == c0 + 1:
+            knots.append(((t0 + t1) / 2, float(c1)))
+        elif c1 > c0 + 1:  # more than one second went by between two readings: only the reading itself is known
+            knots.append((t1, c1 + 0.5))
+    knots.append((piece[-1][0] + 1e-3, max(piece[-1][1] + 0.5, knots[-1][1])))
+    knots = [k for i, k in enumerate(knots) if i == 0 or (k[0] > knots[i - 1][0] and k[1] >= knots[i - 1][1])]
+    rate = (piece[-1][1] - piece[0][1]) / max(piece[-1][0] - piece[0][0], 1e-6)
+    near = float(np.mean([abs(float(np.interp(t, [k[0] for k in knots], [k[1] for k in knots])) - (c + 0.5)) <= 1.0 for t, c in piece]))
+    return seg | {"knots": [[round(t, 3), round(g, 3)] for t, g in knots], "rate": round(rate, 3), "agree": round(near, 4)}
+
+
 def fit_timeline(records: list[dict], fps: float) -> dict:
-    """Stretches of video where `video time - clock` holds still, grouped into matches."""
+    """Stretches of video in which the clock runs on without a cut, grouped into matches.
+
+    A stretch is one of three kinds: real time (one `offset_s`: game time is video time minus
+    it), a picture standing still (`frozen`, one clock value), or played at another speed
+    (`knots`: pairs of video time and game time to read between).
+    """
     pts = [(r["t"], r["clock"]["v"]) for r in records if r["clock"]["v"] is not None]
-    segments: list[dict] = []
+    runs: list[list[tuple[float, int]]] = []
     cur: list[tuple[float, int]] = []
-
-    def close() -> None:
-        if len(cur) >= 3:
-            # The clock shows floor(t - start), so a true t - clock lies in [start, start + 1): the start is
-            # between the largest one minus 1 and the smallest one. Misreads sit outside that band, so
-            # only values that many samples share are used.
-            vals, counts = np.unique(np.round([t - c for t, c in cur], 3), return_counts=True)
-            common = vals[counts >= max(2, 0.05 * len(cur))]
-            common = common if len(common) else vals
-            lo, hi = float(common.max() - 1), float(common.min())
-            start = (lo + hi) / 2
-            agree = float(np.mean([int(np.floor(t - start + 1e-6)) == c or int(np.floor(t - start - 1e-6)) == c for t, c in cur]))
-            segments.append({"video_start": cur[0][0], "video_end": cur[-1][0], "clock_start": cur[0][1], "clock_end": cur[-1][1], "offset_s": round(start, 3), "offset_err_s": round(abs(hi - lo) / 2, 3), "samples": len(cur), "agree": round(agree, 4)})
-        cur.clear()
-
     strays: list[tuple[float, int]] = []
-    for t, c in pts:
+    for p in pts:
         if not cur:
-            cur.append((t, c))
-            continue
-        off = float(np.median([a - b for a, b in cur[-9:]]))
-        if abs((t - c) - off) <= 1.0 + 1.0 / fps:
-            cur.append((t, c))
+            cur.append(p)
+        elif _steady(cur[-1], p):
+            cur.append(p)
             strays.clear()
+        elif len(cur) >= 2 and not strays and p[1] < cur[-1][1] and _steady(cur[-2], p):
+            cur[-1] = p  # the reading before this one ran ahead of the clock: a misread that happened to look possible
         else:
-            strays.append((t, c))  # a misread, unless the next samples agree with it
-            if len(strays) >= 3 and max(a - b for a, b in strays) - min(a - b for a, b in strays) <= 1.0 + 1.0 / fps:
-                close()
-                cur.extend(strays)
+            strays.append(p)  # a misread, unless the next samples agree with it
+            last = strays[-3:]  # only the latest: a misread just before a cut must not hold up the stretch after it
+            if len(last) == 3 and _steady(last[0], last[1]) and _steady(last[1], last[2]):
+                runs.append(cur)
+                cur = list(last)
                 strays.clear()
-    close()
+    runs.append(cur)
 
-    # A paused or frozen picture (a coach stopping to explain) shows one clock value while the
-    # video runs on; the loop above cuts it into short pieces that each hold a single value.
-    merged: list[dict] = []
-    for seg in segments:
-        still = seg["clock_start"] == seg["clock_end"] and seg["video_end"] - seg["video_start"] >= 1.5
-        if still and merged and merged[-1].get("frozen") and merged[-1]["clock_s"] == seg["clock_start"] and seg["video_start"] - merged[-1]["video_end"] <= 2.0:
-            merged[-1]["video_end"] = seg["video_end"]
-            merged[-1]["samples"] += seg["samples"]
-        elif still:
-            merged.append({"frozen": True, "video_start": seg["video_start"], "video_end": seg["video_end"], "clock_start": seg["clock_start"], "clock_end": seg["clock_end"], "clock_s": seg["clock_start"], "samples": seg["samples"]})
-        else:
-            merged.append(seg)
-    segments = merged
-    # The pieces start a few samples late and end a few early (the running stretch on either side
-    # tolerates them), so a frozen stretch is widened to every neighbouring sample showing its value.
-    for i, seg in enumerate(segments):
-        if not seg.get("frozen"):
-            continue
-        same = [t for t, c in pts if c == seg["clock_s"]]
-        while (before := [t for t in same if seg["video_start"] - 2.0 <= t < seg["video_start"]]):
-            seg["video_start"] = min(before)
-        while (after := [t for t in same if seg["video_end"] < t <= seg["video_end"] + 2.0]):
-            seg["video_end"] = max(after)
-        if i > 0 and not segments[i - 1].get("frozen"):
-            segments[i - 1]["video_end"] = min(segments[i - 1]["video_end"], seg["video_start"] - 1.0 / fps)
-        if i + 1 < len(segments) and not segments[i + 1].get("frozen"):
-            segments[i + 1]["video_start"] = max(segments[i + 1]["video_start"], seg["video_end"] + 1.0 / fps)
+    segments: list[dict] = []
+    for run in runs:
+        # A paused or frozen picture (a coach stopping to explain) shows one clock value while the
+        # video runs on. It is a stretch of its own, with every sample that shows that value.
+        i, piece = 0, []
+        while i < len(run):
+            j = i
+            while j + 1 < len(run) and run[j + 1][1] == run[i][1]:
+                j += 1
+            if run[j][0] - run[i][0] >= FROZEN_S:
+                if len(piece) >= 3:
+                    segments.append(_running(piece, fps))
+                piece = []
+                segments.append({"frozen": True, "video_start": run[i][0], "video_end": run[j][0], "clock_start": run[i][1], "clock_end": run[i][1], "clock_s": run[i][1], "samples": j - i + 1})
+            else:
+                piece.extend(run[i : j + 1])
+            i = j + 1
+        if len(piece) >= 3:
+            segments.append(_running(piece, fps))
 
     matches: list[dict] = []
     for seg in segments:
@@ -192,7 +214,9 @@ def fit_timeline(records: list[dict], fps: float) -> dict:
         matches[-1]["segments"].append(seg)
     for m in matches:
         running = [g for g in m["segments"] if not g.get("frozen")]
-        m["game_start_video_s"] = running[0]["offset_s"] if running else None
+        first = running[0] if running else None
+        # where the clock would read 0:00: the offset of a real-time stretch, or the line of a sped-up one carried back
+        m["game_start_video_s"] = None if first is None else first["offset_s"] if "offset_s" in first else round(first["video_start"] - first["clock_start"] / max(first["rate"], 0.25), 2)
         m["last_clock_s"] = m["segments"][-1]["clock_end"]
         m["frozen_s"] = round(sum(g["video_end"] - g["video_start"] for g in m["segments"] if g.get("frozen")), 1)
     used = sum(s["samples"] for s in segments)
@@ -205,7 +229,11 @@ def game_time(timeline: dict, t: float) -> tuple[int, float] | None:
         for m in timeline["matches"]:
             for s in m["segments"]:
                 if s["video_start"] - slack <= t <= s["video_end"] + slack:
-                    return m["match"], float(s["clock_s"]) if s.get("frozen") else t - s["offset_s"]
+                    if s.get("frozen"):
+                        return m["match"], float(s["clock_s"])
+                    if "knots" in s:
+                        return m["match"], float(np.interp(t, [k[0] for k in s["knots"]], [k[1] for k in s["knots"]]))
+                    return m["match"], t - s["offset_s"]
     return None
 
 
@@ -284,6 +312,21 @@ def _no_spikes(values: list[int | None], jump: int = 40) -> list[int | None]:
                     dropped = True
         if not dropped:
             break
+    # A panel over the right end of the number hides its last digit for as long as it is open
+    # (the scoreboard, where gold sits at the left edge beside it): 233 reads 23 until it closes.
+    # Gold earns every second, so it cannot stand at a tenth of itself and then be whole again.
+    idx = [i for i, v in enumerate(out) if v is not None]
+    k = 1
+    while k < len(idx) - 1:
+        before, end = out[idx[k - 1]], k
+        while end < len(idx) - 1 and end - k < 60 and before >= 100 and out[idx[end]] * 5 < before:
+            end += 1
+        after = out[idx[end]]
+        if end > k and before - 3 <= after <= before + jump + 3 * (end - k) and any(all((before - 3) // div <= out[idx[m]] <= (after + 3) // div for m in range(k, end)) for div in (10, 100)):
+            for m in range(k, end):
+                out[idx[m]] = None
+            k = end
+        k += 1
     return out
 
 
@@ -359,12 +402,14 @@ def main() -> None:
     tl = res["timeline"]
     print(f"{args.video_id}: {tl['frames']} frames, clock read in {tl['clock_read']}, {tl['clock_on_timeline']} of those on the timeline")
     for m in tl["matches"]:
-        print(f"  match {m['match']}: starts at video {m['game_start_video_s']:.1f} s, clock reaches {_clock(m['last_clock_s'])}" + (f", picture frozen for {m['frozen_s']:.0f} s in all" if m["frozen_s"] else ""))
+        began = "only a frozen picture of it is shown" if m["game_start_video_s"] is None else f"starts at video {m['game_start_video_s']:.1f} s"
+        print(f"  match {m['match']}: {began}, clock reaches {_clock(m['last_clock_s'])}" + (f", picture frozen for {m['frozen_s']:.0f} s in all" if m["frozen_s"] else ""))
         for s in m["segments"]:
             if s.get("frozen"):
                 print(f"    video {s['video_start']:.1f}-{s['video_end']:.1f} s = game {_clock(s['clock_s'])}, frozen picture")
                 continue
-            print(f"    video {s['video_start']:.1f}-{s['video_end']:.1f} s = game {_clock(s['clock_start'])}-{_clock(s['clock_end'])}  (offset {s['offset_s']:.2f} ± {s['offset_err_s']:.2f} s, {s['samples']} clock readings, {s['agree']:.1%} of them on the line)")
+            how = f"offset {s['offset_s']:.2f} ± {s['offset_err_s']:.2f} s" if "offset_s" in s else f"played at about {s['rate']:.2f} times real speed"
+            print(f"    video {s['video_start']:.1f}-{s['video_end']:.1f} s = game {_clock(s['clock_start'])}-{_clock(s['clock_end'])}  ({how}, {s['samples']} clock readings, {s['agree']:.1%} of them on the line)")
     print("  read rate while in a match:", res["read_rate_in_game"])
     for m in tl["matches"]:
         last = [r["clean"] for r in res["records"] if r["clean"]["match"] == m["match"]]

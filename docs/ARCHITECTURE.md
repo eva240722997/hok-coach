@@ -217,14 +217,20 @@ each item is read and in what order the readers get built, is in
 watched second by second, 2026-12-16).
 
 **Clock (built, `hok.hud`).** Four digits. Per-frame reading (twice a second),
-then a fit of video time to game time as straight-line pieces. The clock shows
-whole seconds, so within a piece every `video time - clock` lies in one
-one-second band; the match start is the band's edge, known to a quarter of a
-second at two samples a second. Breaks between pieces are cuts, fast-forwards
-or a new match (the clock starts over). A picture that stands still while the
-video runs on (a coach stopping to explain) is a piece of its own kind,
-`frozen`. That fit is `timeline.json`, and every other observation is keyed to
-game time through it (`hok.hud.read.game_time`).
+then a fit of video time to game time in pieces. A piece is a stretch in which
+the clock never goes back and never leaps (more than four clock seconds per
+video second is a cut, not a fast-forward); a clock that starts over is a new
+match. Each piece is one of three kinds. Real time: the clock shows whole
+seconds, so every `video time - clock` lies in one one-second band; the match
+start is the band's edge, known to a quarter of a second at two samples a
+second. Frozen: one clock value on screen for three seconds or more, a coach
+stopping the picture to explain. Another speed: commentary videos are often
+played faster than the game, and not evenly (1.1 to 1.6 times in the library);
+no rate is assumed, the moments at which the clock steps to a new second are
+kept and game time is read between them, good to about a second. That fit is
+`timeline.json`, and every other observation is keyed to game time through it
+(`hok.hud.read.game_time`). A highlight montage comes out as one "match" per
+clip; two clips of the same game are not yet joined.
 
 **Finding the fields (built, `hok.hud.layout`).** Every video places the HUD
 differently (letterboxed or not, default or customised layout), so the fields
@@ -258,10 +264,13 @@ dropped when it is one digit off from the values around it. Gold really does
 jump and fall within a second (a kill, then a purchase), so nothing else is
 smoothed.
 
-**Countdowns (started, `hok.hud.timers`).** Cooldown buttons and respawn
+**Countdowns (built for the player's own respawn and cooldown buttons,
+`hok.hud.timers`).** Cooldown buttons and respawn
 seconds sit where the player's layout puts them, so they are found by what they
 do instead of where they are: a countdown is a number at a fixed place whose
-readings all share one `video time + value`, the moment it reaches zero. A
+readings all share one `game time + value`, the moment it reaches zero. Game
+time, not video time: a countdown runs on the game's clock through a cut and
+through a frozen picture. A
 once-a-second text sweep of the whole frame (`hok.hud.screen_text`, kept beside
 the video for the pop-up text readers to come) is searched for such places, and
 each is named by what its countdowns line up with. The player's own respawn
@@ -270,22 +279,47 @@ starts when the enemy's kill count goes up, several times more often than
 chance (skills are used in fights too, so a cooldown follows kills at about the
 chance rate). A cooldown starts again and again from about the same value; the
 word printed under the button names it where the layout prints one, and Smite
-is the button with its damage printed under it. The values are still text
-recognition's, which misses numbers under a button's slash; reading the found
-places with the digit reader is next. Not found this way: the red respawn
-seconds of dead enemies (too small for the text recogniser) and a skill whose
-cooldown is too short to be seen three times.
+is the button with its damage printed under it. Text recognition only finds
+the places; each place is then read again, twice a second, by the digit reader,
+which sees the numbers under a button's slash and the short cooldowns that text
+recognition misses. Three rules keep chance out: one place shows one number at
+a time (when the two readers disagree and one continues a countdown, the other
+is a misread, not the start of another); a countdown must be most of what was
+read at its place while it ran (gold or a network delay lines up by chance now
+and then, a few readings among many); places less than a text height apart are
+one place. The player's own respawn is the place under the client's
+death-replay label (查看死亡回放, Death Recap, Rekap Death), which is on
+screen exactly while the player is dead. Following deaths is not enough to
+name it: the row of teammates to watch appears at the same moment and carries
+dead teammates' respawn seconds, and one video's single death was pinned on
+that row before the label rule. Without a label (another language) the place
+must follow two deaths or more. In a cut video a respawn first seen after a cut
+still belongs to the death before the cut, and a death that fell inside a cut
+gives its respawn time as a range (`death_in_cut`, `seconds` to
+`seconds_at_most`). Not found this way: the red respawn seconds of dead
+enemies, and buttons are named only where the layout prints a word under them
+(the mainland layouts seen so far print none).
 
 **Other HUD numbers and bars (not built).** Target HP, teammate bars, levels.
 
-**Roster (built for videos with a loading screen, `hok.hud.roster`).** The
+**Roster (built, `hok.hud.roster`).** Two sources. The scoreboard of the
+mainland client prints a hero name on every row, and the text sweep already
+holds every frame's text: a frame with eight or more hero names in two columns
+is a scoreboard, and the scoreboard frames of one match vote on its ten heroes.
+The player's own row is the one whose player name is printed in gold (teammates
+are in the team's colour, the enemy in the other); its column is the player's
+team, the left one in every video so far, whichever side the team is on. A
+video with several matches gets one roster for each. A hero with several kits
+is printed by its family name and stands for all of them. The other source: the
 loading screen shows two rows of five hero cards and each card names its hero
 in text, so the ten heroes are read with text recognition from an enlarged crop
 of each card and matched to the English names in `kb/heroes.csv`. The cards are
 found from their loading percentages, the player's own card by its gold name
 plate, and that card's row is the player's team. Read correctly on the two
-global-client videos that have one; mainland loading screens (Chinese names)
-are not handled yet. Without a loading screen, the plan is to
+global-client videos that have one; the mainland loading screen is laid out
+differently and is not read, which the scoreboard makes up for. With neither (a
+montage in which the scoreboard is never opened, or a client in a language the
+sweep was not run in), the plan is to
 collect avatars from the minimap, teammate strip and kill banners over the first
 minutes and match them against the official avatar set. The minimap draws the
 hero's default avatar whatever skin is worn (seen for two skinned heroes in the
@@ -645,8 +679,52 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
   separator is background to the digit reader, so nothing changes for it, but
   the fixed sentences of step 3 will need one list per language.
 
-- **Measured so far: loading-screen roster.** Both global-client videos with a
-  loading screen: ten heroes each, the player's own hero and the team split.
+- **Measured so far: HUD numbers on eight new videos** (2026-12-16). The first
+  fair test: eight videos added after the reader was finished and never used to
+  train it. Seven are mainland-client videos in seven different layouts (three
+  commentary videos with cuts and speed-ups, one zoomed in so that the HUD is
+  cropped, four full games, three of them letterboxed) and one is a highlight
+  montage of several games on the Taiwan client. Twelve frames spread evenly
+  over each, 96 in all, 358 field views with a value.
+
+  | Videos | Clock | Score | K/D/A | Gold | Wrong | Made up |
+  |---|---|---|---|---|---|---|
+  | The seven single-game and commentary videos | 79 / 80 | 80 / 80 | 80 / 80 | 78 / 78 | 1 | 2 |
+  | The montage (`pov_d018c907`) | 8 / 10 | 9 / 10 | 10 / 10 | 10 / 10 | 1 | 1 |
+
+  The mistakes: a clock at 01:56 read as 01:55 (over that whole video 4 of
+  2,046 clock readings are more than a second off the fitted timeline, so this
+  is rare and the timeline does not move); gold read as 23 and 51 while the
+  open scoreboard covered the last digit of 233 and 513 (a cleaning rule now
+  drops a gold value that stands at a tenth of itself and comes back whole);
+  and in the montage a dim clock missed, a number read off a menu, and a clip
+  of another game (Arena of Valor) whose score sits a little differently.
+  Checked by Claude on the sheets, not yet by the user.
+
+  The new videos found two faults in the timeline, not in the reader, both
+  fixed and under test: one misread just before a cut held up every stretch
+  after it (a commentary video lost everything past its fourth minute), and
+  the fit assumed real time, so in the two sped-up videos 23% and 85% of the
+  clock readings were more than a second off the game time it gave. With the
+  fit that follows the clock's own steps, 11 of 925 and 3 of 905 are. Read
+  rates in a match on the eight videos: clock 92 to 99.7%, the other fields 95
+  to 99.8%, lowest on the montage.
+
+- **Measured so far: rosters.** Scoreboard: ten matches in eight mainland
+  videos. Ten heroes and the player's own hero in nine; in one the ten heroes
+  but no own row (the scoreboard is on screen for two frames of that video,
+  drawn faded). In eight of the nine the title of the video names the hero
+  played and the own row agrees with it. Four matches were compared with the
+  scoreboard picture by eye, all ten names right in each; the other six were
+  not. One of the four was first read with nine heroes: the name 暃, a single
+  character the text recogniser does not know, came out as 呈 or 菲 in four
+  frames of thirty-two and was missed in the rest, and it was the player's own
+  hero. Those two misreadings are now mapped to it, and a seat still empty
+  after the vote goes to a name read there twice or more. Not read: the
+  montage, whose client prints names in traditional characters (the sweep ran
+  in simplified Chinese and English). Loading screen:
+  both global-client videos with a
+  loading screen give ten heroes each, the player's own hero and the team split.
   They agree with the names on the scoreboards and with the minimap: given this
   roster the minimap reader puts the player's ring on the same hero in every
   frame that has one. Two videos is not a score. The mainland loading screen (the teaching video)
@@ -654,23 +732,37 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
 
 - **Measured so far: countdowns** (2026-12-16, `uv run python -m hok.hud.timers --score`).
   Own respawn: in `pov_8a399c62` all five deaths are followed by the countdown
-  found, giving 14, 21, 23.5, 30.5 and 40 s against 14, 21, 23, 30 and 40 s
+  found, giving 14, 21, 23.5, 30.5 and 40.5 s against 14, 21, 23, 30 and 40 s
   noted while watching (a death is timed to half a second); in `pov_54251709`
   the one death gives 39 s, the number the screen shows at that moment.
-  Cooldown buttons of `pov_8a399c62`: four found and named (Slow, Smite,
-  Damage, Recovery), the fifth (skill 1, a few seconds of cooldown) not found.
-  On 96 hand-checked button views (24 random moments), 92 are right, 4 missed,
-  none wrong or made up; the four misses are numbers under the slash drawn
-  across a button. `pov_54251709` has another button layout: six cooldown
-  buttons found, not checked. Teammates' respawn slots found: four and two;
-  not checked. The mainland teaching video (a third layout, swept in Chinese
-  and English) gives the own respawn after both of its deaths (16 and 28 s),
-  five cooldown buttons and two respawn slots; none of it checked by eye.
-  A first try of the digit reader on the four checked buttons, one frame at a
-  time and never trained on them: 89 of 96 right, two of the numbers under the
-  slash among them, six missed and one made up. The two sources fail in
-  different places, so the plan is to read the found places with the digit
-  reader and keep the countdown fit.
+  Cooldown buttons of `pov_8a399c62`: all five found and named (Movement,
+  Slow, Damage, Smite, Recovery). Text recognition alone found four and, on a
+  first sheet of 96 hand-checked button views (24 random moments), had 92
+  right and 4 missed, all four under the slash drawn across a button. With the
+  digit reader reading the same places that sheet is 96 of 96, but it was
+  looked at while fixing, so it is no longer a score. A second sheet of 24
+  other moments (115 views of the five buttons, plus 5 under a panel) gave 114
+  right and 1 made up at first scoring; the made-up one (text recognition read
+  0.9 as 9, which lined up with the next countdown five seconds later) led to
+  the rule that one place shows one number at a time, after which that sheet
+  too is 115 of 115. The honest figure is the 114 of 115. Cooldown buttons
+  of the other videos are found (four to eleven places each) but neither
+  named nor checked, and the same holds for teammates' respawn slots.
+
+  Own respawn on all eleven videos, after the death-replay label rule: the
+  place is found in nine, each time under the label. Leaving the montage out,
+  25 of 30 deaths are followed to their respawn (12 to 47 s, rising with game
+  time). The five not followed: two deaths of the ten in a heavily cut
+  commentary video, the one death of another whose countdown is cut away, one
+  death during which the open scoreboard dims the number, and one in the
+  zoomed video, where the number is half off the top of the picture. In that
+  last video the earlier rule had named a teammate's number in the row of
+  teammates to watch; now it names nothing, which is right. In
+  `pov_54251709` the label settles which of two candidate places is the
+  player's. One death falls inside a cut and is reported as 20 to 27 s.
+  Checked against the picture: twelve countdowns in five of the new videos
+  (the number on screen at a known clock time against the fitted moment of
+  zero); all twelve agree within half a second.
 
 - **Rule violations as a free metric**: clock going backwards, kills
   decreasing, impossible jumps, banner and score disagreeing. Counted on every

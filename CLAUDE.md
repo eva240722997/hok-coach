@@ -12,8 +12,9 @@ order and which parts exist.
   (from `data/inbox/<kind>/`) or `uv run hok add`. Each lands in
   `data/videos/<id>/` with `meta.json`.
 - `uv run hok hud <id>` finds the HUD of a video, reads the ten heroes off the
-  loading screen and the clock, score, K/D/A and gold twice a second, and
-  writes `timeline.json` and `hud.json` beside the video. Game time anywhere
+  loading screen or the scoreboard and the clock, score, K/D/A and gold twice a
+  second, and writes `timeline.json` and `hud.json` beside the video
+  (`--lang zh-Hans en-US` for a mainland-client video). Game time anywhere
   else comes from `hok.hud.read.game_time`, never from video time.
 - `src/hok/schema/` holds the contracts. `GameState` is what perception produces
   and what the knowledge pipeline and coach consume. Change it deliberately and
@@ -37,6 +38,15 @@ order and which parts exist.
 - A model trained on synthetic pictures is chosen by its score on real checked
   frames, not by its score on synthetic validation pictures: the two disagreed
   for the digit reader.
+- A check sheet that was looked at while fixing a reader is spent. Draw a new
+  one (`--seed`) for the score, and report the first scoring of it.
+- A new video is a test: run the readers on it before touching them, check a
+  sheet, and write down what broke. Most faults so far were found this way and
+  were in the rules around the readers (timeline, which place is whose), not in
+  the reading.
+- Commentary videos are cut, sped up and frozen. Anything timed goes through
+  `timeline.json` (`game_time`, and `timers.game_axis` for countdowns), never
+  through differences of video time.
 - Frame times come from `hok.frames` (`fps=...:round=up`); a plain ffmpeg `fps=`
   filter labels frames half a step early.
 
