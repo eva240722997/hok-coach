@@ -38,7 +38,7 @@ line. Where it is not, leave that point out; do not guess what was meant.
 
 | Field | What goes in it |
 |---|---|
-| `id` | `<video id without teach_>-<two digits>`, in the order of the video |
+| `id` | `<video id without teach_>-<two digits>`, in the order of the video (three digits throughout when a file has more than 99 cards) |
 | `title` | The advice in one line |
 | `kind` | `principle`, `rule`, `timing`, `matchup`, `mechanic`, `mistake` |
 | `roles` | `clash`, `jungle`, `mid`, `farm`, `roam`. The roles the advice is for; `[]` when it is for everyone |
@@ -48,7 +48,7 @@ line. Where it is not, leave that point out; do not guess what was meant.
 | `situation` | When this applies |
 | `advice` | What to do |
 | `rationale` | Why, as the coach gave it; `""` if he gave none |
-| `exceptions` | When not to, if the coach said so |
+| `exceptions` | When not to, if the coach said so. A caveat of another kind (a cost, a risk) goes into `advice` |
 | `macro_actions` | Ids from `kb/taxonomy.yaml`, with a place where it is clear: `rotate`, `gank(farm_lane)` |
 | `priority` | 1 = the heart of the video, what the coach stresses or repeats; 3 = an ordinary point; 5 = an aside |
 | `evidence` | One to three places where the coach says it (below) |
@@ -66,13 +66,24 @@ evidence:
     t_start_s: 172.1      # start of the first line quoted
     t_end_s: 187.8        # start of the line after the last one quoted
     quote: 首先我们抓边的时候要确保有绝对线权，第二就是观察敌方压线深不深
-    game_time_s: 94       # only when the coach names a game time, or the script shows one
+    game_time_s: 94       # see below
 ```
+
+- `t_end_s`: the start of the line after the last one quoted. When a pause
+  follows (a blank line in the script), three seconds after the start of the
+  last quoted line instead, so that the span does not run through the silence.
+- `game_time_s`: when the coach names a game time (四分钟 → 240), that time.
+  When the advice is about the moment of the game on screen and the script
+  shows the clock there, that clock. Otherwise leave it out: the clock on
+  screen while the coach talks about something else says nothing.
 
 - The quote is the coach's words as the transcript has them, lines joined with
   "，". Lines may be left out from the start or the end of a passage, not words
   from the middle of a line. A character the reader plainly got wrong may be put
-  right; nothing else is changed.
+  right (a look-alike: 井且 → 并且, 天招 → 大招, a stray mark at the end of a
+  line); nothing else is changed. A slip that is the creator's own, a word that
+  only sounds like the right one, stays as it is in the quote; `advice` uses
+  the right word.
 - The span is the passage the quote comes from, at most two minutes. Quote the
   sentences that carry the advice, not the whole chapter.
 - A reader of the card must be able to see from the quote alone that the coach
@@ -87,13 +98,33 @@ kb/cards/<role>/<video_id>.yaml      role: mid, jungle, farm, clash, all_roles
 video: teach_1416e89f
 title: ...
 author: ...
+demo_hero: 妲己        # optional: the hero the coach plays in the video
 cards:
   - id: 1416e89f-01
     ...
 ```
 
+The folder is the role the video is about. A card in it that is for another
+role says so in its own `roles`.
+
 `kb/cards/` stays out of the public repository (`.gitignore`): a card file holds
 a large part of a creator's script word for word.
+
+## From cards to a playbook
+
+```
+uv run hok playbook mid --titles     # every card in one line
+uv run hok playbook mid              # kb/playbook/mid.outline.txt + cards -> kb/playbook/mid.md
+```
+
+The outline (`kb/playbook/<name>.outline.txt`; the form is described at the
+top of `src/hok/knowledge/playbook.py`) orders the cards into chapters. One
+line is one point; several ids on a line are cards from different places that
+make the same point, and the guide then says how many authors made it. Put two
+cards on one line only when they say the same thing, not when they are about
+the same subject: a reader takes "同一观点" at its word. The outline adds no
+advice of its own. A card that is in no chapter and not under 不收录 (with a
+reason) fails the build, so nothing drops out unseen.
 
 ## The check
 

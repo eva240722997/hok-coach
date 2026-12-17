@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import assets, fetch, library, prep
+from . import assets, fetch, library, paths, prep
 from .schema.video import VideoKind
 
 KINDS = [k.value for k in VideoKind]
@@ -254,6 +254,22 @@ def cmd_cards(args) -> int:
     return 1 if problems or more else 0
 
 
+def cmd_playbook(args) -> int:
+    """Write the study guide of a role from its outline and the cards."""
+    from .knowledge import playbook
+
+    if args.titles:
+        print(playbook.titles(args.sources or [args.role, "all_roles"]))
+        return 0
+    text, problems, n = playbook.render(args.role)
+    out = playbook.BOOKS / f"{args.role}.md"
+    out.write_text(text)
+    for line in problems:
+        print(line)
+    print(f"{out.relative_to(paths.ROOT)}: {n['chapters']} chapters, {n['points']} points, {n['cards']} cards from {n['videos']} videos, {n['left_out']} left out, {len(problems)} problem(s)")
+    return 1 if problems else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="hok", description="Honor of Kings coach: video library and pipeline")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -326,6 +342,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("ids", nargs="*", help="only the cards of these videos")
     p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam", "all_roles"], help="only the cards under kb/cards/<role>")
     p.set_defaults(fn=cmd_cards)
+
+    p = sub.add_parser("playbook", help="write a role's study guide (kb/playbook/<role>.md) from its outline and the cards")
+    p.add_argument("role", help="the outline to use: kb/playbook/<role>.outline.yaml")
+    p.add_argument("--titles", action="store_true", help="print every card in one line, to write the outline from")
+    p.add_argument("--sources", nargs="+", help="with --titles: the folders under kb/cards (default: the role and all_roles)")
+    p.set_defaults(fn=cmd_playbook)
 
     p = sub.add_parser("tag", help="record what a video is about")
     p.add_argument("id")

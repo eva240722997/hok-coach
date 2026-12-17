@@ -170,10 +170,15 @@ uv run hok get <link> --kind teaching --role mid   # YouTube or Bilibili
 uv run hok subs <id>           # read the burned-in subtitles into transcript.json; --redo recognises again
 uv run hok script <id>         # print the transcript for reading
 uv run hok cards               # check every knowledge card against the transcript it quotes
+uv run hok playbook mid --titles   # every card in one line, to write or extend the outline from
+uv run hok playbook mid        # build kb/playbook/mid.md from kb/playbook/mid.outline.txt and the cards
 ```
 
 A card is one piece of advice a coach gave, with the video, the time span and
-his exact words (`docs/CARDS.md`). Cards and the playbooks made from them are
+his exact words (`docs/CARDS.md`). A playbook is a study guide for one role:
+an outline orders the cards into chapters and puts cards that make the same
+point side by side; every sentence in it comes from a card, and every card
+links to the second of the video where it was said. Cards and playbooks are
 local files under `kb/cards/` and `kb/playbook/`: they quote the videos word
 for word and are not part of this repository.
 
@@ -183,7 +188,7 @@ for word and are not part of this repository.
 src/hok/schema/   data contracts: GameState, Event, Card, VideoMeta
 src/hok/          library, prep, assets, cli, frames (decode), ocr (on-device text recognition, macOS)
 src/hok/minimap/  minimap hero recognition: locate, synth, detector, identify, reader, review; layers (towers, camps, buffs, river monsters, minions)
-src/hok/knowledge/  teaching videos: subtitles (transcript), cards (load and check)
+src/hok/knowledge/  teaching videos: subtitles (transcript), cards (load and check), playbook (study guide from cards)
 src/hok/hud/      HUD numbers: layout, roster, digit reader, whole-video read, timeline, review, score
 tests/            the timeline and cleaning rules, the minimap layer rules, the subtitle and card rules
 kb/               knowledge base: hero table, player profile, taxonomy, glossary; cards and playbooks (local only)

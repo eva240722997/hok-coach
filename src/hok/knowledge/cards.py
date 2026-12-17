@@ -73,14 +73,23 @@ def found(quote: str, said: str) -> float:
         return 0.0
     if q in said:
         return 1.0
-    m = difflib.SequenceMatcher(None, q, said, autojunk=False)
-    blocks = [b for b in m.get_matching_blocks() if b.size]
+    blocks = [b for b in difflib.SequenceMatcher(None, q, said, autojunk=False).get_matching_blocks() if b.size]
     if not blocks:
         return 0.0
-    # the stretch of the transcript the quote lines up with, and how alike the two are
-    lo = max(0, blocks[0].b - blocks[0].a)
-    hi = min(len(said), blocks[-1].b + blocks[-1].size + (len(q) - blocks[-1].a - blocks[-1].size))
-    return difflib.SequenceMatcher(None, q, said[lo:hi], autojunk=False).ratio()
+
+    def fit(lo: int, hi: int) -> float:
+        return difflib.SequenceMatcher(None, q, said[max(0, lo) : hi], autojunk=False).ratio()
+
+    # the stretch of the transcript from the quote's first shared character to its last: right when the quote
+    # leaves out a stray mark in the middle
+    first, last = blocks[0], blocks[-1]
+    best = fit(first.b - first.a, last.b + last.size + (len(q) - last.a - last.size))
+    # the quote laid over the transcript at each run of characters the two share: right when the changed
+    # character is at an end and the same character comes again close by
+    for blk in blocks:
+        if blk.size >= 3:
+            best = max(best, fit(blk.b - blk.a, max(0, blk.b - blk.a) + len(q)))
+    return best
 
 
 def known() -> tuple[set[str], set[str]]:

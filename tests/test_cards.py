@@ -28,6 +28,12 @@ def test_a_misread_character_put_right_still_counts_and_other_words_do_not():
     assert C.found("要确保有绝对线权", C.spoken(CUES, 29.0, 33.0)) < C.ALIKE  # said, but not there
 
 
+def test_a_character_put_right_at_the_end_of_a_quote_is_not_stretched_into_the_next_line():
+    said = "所以数到五秒我们就得走然后五秒之后再回来清线"
+    assert C.found("所以数到五秒我们就得走，然后五秒之后再回来清秒", said[:11] + said[11:]) >= C.ALIKE
+    assert C.found("所以数到五称我们就得走", said) >= C.ALIKE  # 秒 misread inside, and 秒 again further on
+
+
 def card(**kw) -> Card:
     base = dict(id="x-01", title="抓边的条件", kind="rule", roles=["mid"], situation="有线权", advice="确保绝对线权再去", rationale="")
     return Card.model_validate({**base, **kw})

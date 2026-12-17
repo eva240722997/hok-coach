@@ -22,7 +22,8 @@ order and which parts exist.
   `uv run hok subs <id>` reads the burned-in subtitles into `transcript.json`,
   `uv run hok script <id>` prints it, cards are written from it by the rules in
   `docs/CARDS.md`, and `uv run hok cards` checks every quote against the
-  transcript.
+  transcript. `uv run hok playbook <name>` builds a study guide from an outline
+  and the cards; the outline orders and groups cards and adds no advice.
 - `src/hok/schema/` holds the contracts. `GameState` is what perception produces
   and what the knowledge pipeline and coach consume. Change it deliberately and
   bump `SCHEMA_VERSION`.

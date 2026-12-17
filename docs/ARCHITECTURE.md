@@ -528,7 +528,10 @@ Two kinds of learning, because the two kinds of video teach differently.
    flagged. Nothing is overwritten silently.
 6. **Playbook.** Per role and hero, an ordered study guide generated from the
    cards, with links back to the video moments. This is the first thing you can
-   use, and it needs almost no perception.
+   use, and it needs almost no perception. *Built: `hok.knowledge.playbook`,
+   `uv run hok playbook <name>`. Merging is done in the outline, by hand: cards
+   that make the same point go on one line. Raising `confidence` from agreement
+   and flagging contradictions are not built.*
 
 ### 6.2 Pro games: what strong players do
 
