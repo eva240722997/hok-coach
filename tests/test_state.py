@@ -1,4 +1,5 @@
 import json
+import math
 from datetime import datetime
 
 from hok import library
@@ -106,6 +107,58 @@ def test_a_low_tower_is_listed_and_a_buff_is_taken_after_two_readings_with_its_c
     assert [(e.type, e.game_time_s) for e in s.recent_events] == [(EventType.CAMP_TAKEN, 12.0)]
     b = S.brief(s)
     assert b["camps_back_in_s"] == {"ally_blue_buff": 53.0} and b["last_minute"] == ["0:12 ally_blue_buff taken"]  # the buff by its colour: the top one of the player's side is the blue
+
+
+CAMPS = {"ally_camp_1": "camp", "ally_camp_2": "camp", "ally_buff_top": "buff", "enemy_camp_1": "camp"}
+
+
+def test_a_camp_of_the_players_side_is_due_back_by_the_games_rule_and_an_enemy_one_is_not_reckoned():
+    fu = S.Fuser("v", 1, ROSTER, SITES, CAMPS)
+    for t in range(100, 111):
+        fu.minimap(frame(t, sites=dict.fromkeys(CAMPS, "up" if t < 102 else "down")))
+        if t == 105:
+            assert "camps_back_est_s" not in S.brief(fu.state(105.0, clean(105.0), None, {}))  # away three seconds: a marker a hero stands on reads the same
+    s = fu.state(110.0, clean(110.0), None, {})  # all went at game time 82
+    back = {c.id: (c.respawn_in_s.v, c.respawn_in_s.src) for c in s.map.camps}
+    assert back == {"ally_camp_1": (62.0, "rule.respawn"), "ally_camp_2": (62.0, "rule.respawn"), "ally_buff_top": (82.0, "rule.respawn"), "enemy_camp_1": (None, back["enemy_camp_1"][1])}
+    b = S.brief(s)
+    assert b["camps_back_est_s"] == {"ally_camp_1": 62.0, "ally_camp_2": 62.0, "ally_blue_buff": 82.0} and "camps_back_in_s" not in b
+    fu.minimap(frame(120, sites={"ally_camp_1": "down"}, count={"ally_camp_1": 50}))
+    fu.minimap(frame(121, sites={"ally_camp_1": "down"}, count={"ally_camp_1": 49}))
+    b = S.brief(fu.state(121.0, clean(121.0), None, {}))
+    assert b["camps_back_in_s"] == {"ally_camp_1": 49.0} and "ally_camp_1" not in b["camps_back_est_s"]  # the map's own countdown is believed first
+    late = {c.id: c.respawn_in_s.v for c in fu.state(180.0, clean(180.0), None, {}).map.camps}
+    assert late["ally_camp_2"] is None and late["ally_buff_top"] == 12.0  # eight seconds overdue and still away: taken again unseen, or covered
+    for t in (190, 191):
+        fu.minimap(frame(t, sites={"ally_buff_top": "up"}))
+    assert "ally_blue_buff" in S.brief(fu.state(191.0, clean(191.0), None, {}))["camps_up"] and "ally_buff_top" not in fu.taken
+    first = S.Fuser("v", 1, ROSTER, SITES, CAMPS)
+    for t in (40, 41):
+        first.minimap(frame(t, sites=dict.fromkeys(CAMPS, "down")))
+    assert S.brief(first.state(41.0, clean(41.0), None, {}))["camps_back_est_s"] == {"ally_camp_1": 9.0, "ally_camp_2": 9.0, "ally_blue_buff": 9.0, "enemy_camp_1": 9.0}  # every camp first comes at 0:30
+
+
+def test_the_wave_clock_who_is_beside_the_player_and_the_sources_of_gold_soonest_first():
+    wave = lambda g: S.brief(fuser().state(g + 20.0, clean(g + 20.0), None, {}))["wave"]  # noqa: E731
+    assert wave(10) == {"next_in_s": 5, "at_mid_lane_in_s": 23}  # the first wave leaves at 0:15 and is at the middle of its lane 18 s later
+    assert wave(20) == {"left_s_ago": 5, "next_in_s": 28, "at_mid_lane_in_s": 13} and wave(40) == {"left_s_ago": 25, "next_in_s": 8, "at_mid_lane_in_s": 26}
+    at = S.sites_pov()
+    put = lambda team, name, site, dx=0.0: hero(team, name, at[site]["x"] + dx, 1 - at[site]["y"])  # noqa: E731
+    fu = S.Fuser("v", 1, ROSTER, SITES, CAMPS)
+    for t in range(100, 112):
+        heroes = [put("self", "澜", "ally_camp_1", 0.04), put("ally", "瑶", "ally_camp_1", 0.06), put("enemy", "米莱狄", "ally_buff_top")]
+        fu.minimap(frame(t, heroes, sites={n: "down" if t >= 102 and n in ("ally_camp_2", "enemy_camp_1") else "up" for n in CAMPS}, lanes={"mid": {"ally": [0.30], "enemy": [0.40]}}))
+    b = S.brief(fu.state(111.0, clean(111.0), None, {}))
+    far = math.dist((at["ally_camp_1"]["x"] + 0.04, at["ally_camp_1"]["y"]), (at["ally_buff_top"]["x"], at["ally_buff_top"]["y"]))
+    assert b["near_me"] == {"allies": ["瑶"], "enemies": ["米莱狄"] if far <= S.AROUND else []}
+    farm = {x["what"]: x for x in b["farm"]}
+    assert b["farm"][0] == {"what": "ally_camp_1", "walk_s": 1, "allies": ["瑶"]}  # 0.04 of the map away, a second's walk, and the teammate is at it
+    assert farm["ally_blue_buff"]["enemies"] == ["米莱狄"] and farm["ally_camp_2"]["back_in_s"] == 61 and "wave_mid" in farm
+    assert "enemy_camp_1" not in farm  # gone, and nobody knows since when
+    soonest = [max(x["walk_s"], x.get("back_in_s", 0)) for x in b["farm"]]
+    assert soonest == sorted(soonest)  # the longer of the walk and the wait
+    dead = S.brief(fu.state(111.0, clean(111.0), (105.0, 20.0), {}))
+    assert "near_me" not in dead and {x["what"]: x for x in dead["farm"]}["ally_camp_1"]["walk_s"] == round(math.dist((at["ally_base"]["x"], at["ally_base"]["y"]), (at["ally_camp_1"]["x"], at["ally_camp_1"]["y"])) / S.WALK)  # from the base he comes back at
 
 
 def test_river_monsters_are_named_by_their_icon_and_the_lanes_by_the_river():

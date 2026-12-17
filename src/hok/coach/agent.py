@@ -56,6 +56,7 @@ MEMORY_S = 120.0  # how far back the coach is told what it said
 MEMORY_N = 8
 BRIEF_LEAD_S = 8.0  # a stage's briefing is asked for this long before the stage begins, to be on screen when it does
 BRIEF_MAX = 6  # points in a briefing
+NOW_ONLY = ("last_minute", "farm", "near_me", "wave", "camps_back_est_s")  # parts of a state that are said on the last row only
 GOLD_TARGET = 1000  # gold a minute the 极速刷钱 mode holds the player to (the user's figure; the jungler of the first sample game ended at 999)
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 WITH_FALLBACK = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}  # models whose declined requests the API can re-run on another
@@ -164,7 +165,10 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - alive_count 是双方现在活着的人数（一局是五打五）。某一行没有 alive_count，是那一秒没读到头像栏（被大地图、传送画面之类挡住了，或者这一局根本没读阵亡信息）：按最近有 alive_count 的那一行来看；这几秒里一行都没有，别人是死是活就是不知道，不要猜。
 - me 是玩家自己。alive 为 false 时 respawn_in_s 是还有几秒复活。
 - towers_down 是已经倒了的塔，towers_low 是血量低的塔。
-- camps_up 是现在在场的野怪和 buff；camps_back_in_s 是小地图上显示了刷新倒计时的，还有几秒刷新。没列出来的是被打掉了，或者看不清。
+- camps_up 是现在在场的野怪和 buff；camps_back_in_s 是小地图上显示了刷新倒计时的，还有几秒刷新。camps_back_est_s 是按规律估的：我方的小野被打掉后 70 秒、buff 90 秒刷新（三局录像里量的），十次里九次差不到 6 秒，差得多的那一次都是实际刷新得更早。只估我方半场的；敌方的野怪什么时候被打掉的看不到，所以不估。0:30 之前列的是两边野怪的第一次刷新。都没列出来的是被打掉了，或者看不清。
+- wave 是兵线的钟：双方每 33 秒各出一波兵（0:15 第一波）。left_s_ago 是上一波出门多久了，next_in_s 是下一波还有多久出门，at_mid_lane_in_s 是下一批兵还有几秒走到自己那条路的中间（出门后大约 18 秒，三条路都差不多）。线被压到哪一边，兵就早几秒或晚几秒到。
+- near_me 是离玩家很近的队友和敌人（小地图上 0.15 以内，大约一场架的范围）：他身边现在几打几。没有这一项是他阵亡了或者这一秒没看到他。
+- farm 是从玩家现在的位置出发最快能打上的资源，从早到晚排，最多 6 个。what 是什么：野怪、buff，或者 wave_top、wave_mid、wave_bot（那条路上的兵线）。walk_s 是走过去大约几秒（按直线估的，绕墙会更久）。back_in_s 是还有几秒刷新，没有这一项就是现在在场。allies 和 enemies 是那个资源旁边现在有哪些队友和敌人。玩家阵亡时是从基地出发算的。
 - lanes 是三条兵线。front 是两边小兵交战的位置，0 是我方基地，1 是敌方基地，0.5 左右是河道；大于 0.5 是我方兵线压过去了。ally_groups 和 enemy_groups 是小地图上看到的兵团数，读数偏少。某条路没有列出来，是这几秒没看到那条路上的兵。
 - cooldowns_s 是玩家自己技能栏上正在转的倒计时，不知道分别是哪个技能。
 - last_minute 是最近一分钟发生的事，带游戏时间。
@@ -177,7 +181,7 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - 把几行连起来看：玩家和每个敌人在往哪边走、谁刚消失谁刚出现、兵线在往哪边推、倒计时走到了哪。
 - 提醒针对的是现在，也就是最后一行。前面几行用来看趋势，不要去提醒几秒前已经过去的事。
 - 某个读数只在一行里出现、前后几行都对不上（比如一个英雄的位置跳到很远又跳回来），多半是读错了，不要据此提醒。
-- last_minute 只写在最后一行。
+- last_minute、farm、near_me、wave 和 camps_back_est_s 只写在最后一行。
 
 # 阶段讲解
 
@@ -205,33 +209,68 @@ GOLD_RULES = f"""# 这一局的模式：极速刷钱
 
 这一局玩家只要一件事：经济。目标是全局平均每分钟 {GOLD_TARGET} 金币。这个模式下，赚钱排在所有别的考虑前面：每一句提醒、每一条阶段讲解，都要回答同一个问题：接下来这十几秒，去哪里、打什么，钱来得最快。上面各节照旧有效（怎么说、依据什么、战局怎么读），“什么时候开口”和“判断双方强弱”按这一节来用。
 
-钱的读数：
+## 钱的读数
 
 - me.earned、me.gold_per_min、me.gold_last_min 见上面“判断双方强弱”一节。
 - 输入开头有一行“刷钱进度”：按每分钟 {GOLD_TARGET} 现在该有多少、实际多少、差多少，最近一分钟赚了多少。
 - 全局平均在开局几分钟天然偏低。参考一局录像：一个打野全场平均每分钟 999，他的累计经济是 1:00 650、2:00 1560、3:00 2650、4:00 3750、6:00 5700、8:00 7830、10:00 10070，全局平均到 10:00 才过 1000。所以前四分钟主要看 gold_last_min 有没有到 {GOLD_TARGET} 左右，之后两个数都看。
-- gold_last_min 明显低于 {GOLD_TARGET}，就是这一分钟有空转：走路太多、等刷新、阵亡、站在没有钱的地方。从这几秒的战局里看是哪一种，在 call 里给出下一处去哪。
 
-钱从哪来，都在战局里：
+## 各种钱值多少
 
-- 兵线（lanes）：哪条路有兵、front 在哪。离他近、没有队友在收的兵线，就是该去吃的钱。
-- 野怪和 buff（camps_up、camps_back_in_s）：在场的马上能打；有倒计时的，算好路程提前走过去，刷新就打。
-- 小龙、大龙、塔（river、towers_low）和人头：能稳拿的时候是大钱；要等很久、要赌的时候不算。
+这些是从三局录像的金币读数里量出来的，越到后期越多一些：
 
-怎么决定：
+- 自然增长：每分钟约 155，站着不动也有，阵亡时差不多只有这个。
+- 一组小野多数 40 到 100，中间值 60 左右，打掉后 70 秒刷新。红蓝 buff 多数 100 到 135，打掉后 90 秒刷新。
+- 一整波兵线自己吃完，对线期大约 220 到 270。每 33 秒一波。
+- 一个人头多数 150 到 200，少数 240 到 420。助攻 25 到 50。
+- 推掉一座塔，全队每人 40 到 135。小龙大龙每人 40 到 180。
 
-- 不停手。他快清完手上这一处的时候，就说下一处去哪，让他不用停下来想。
-- 挑下一处：先比远近和现在在不在场；差不多的时候，挑之后还能顺路接上别处的那条路线，不要来回折返。
-- 抢刷新：十来秒内要刷新的野怪和 buff、快到线的兵，提前叫他过去，不要等刷新了才动身。
-- 不做不赚钱的事：不为了帮队友、占视野、逼团跑远路；没把握的人头不追；团战只有离得近、打赢了能换到塔、龙或者人头的时候才去。
-- 不要死。阵亡期间只有每秒 3 金币左右的自然增长（三局录像里量出来的），不到目标速度的五分之一，还要丢掉这段时间的兵线和野怪。附近敌人比队友多，或者他在对面半场而有敌人看不见（unseen_s）时，叫他换一处刷，不要赌。逆风刷自己半场和靠近自己塔的兵线，顺风才进对面野区。
-- 知识库里讲刷野路线、清线、吃线、资源节奏和运营的卡片优先用。讲开团、保人、视野的卡片，只在关系到会不会死、资源拿不拿得到的时候用。
+算一下账：自家六组小野加两个 buff 一刷新就打，一分钟最多约 500；一条线每波都吃完，一分钟约 400 到 500。两样各自加上自然增长都只有 550 到 650，到不了 {GOLD_TARGET}。要到 {GOLD_TARGET} 必须两样都吃，再加上人头和塔：打野在两轮野之间蹭没人收的边线、拿对面没人守的野、抓人；线上的英雄两波兵之间吃边野和河道资源、杀人、推塔。录像里全场 999 的那个打野，收入的 24% 是人头，32% 是兵线和杂项，野怪和 buff 只占 22%。一个人头顶两三组小野：能稳拿的人头是最快的钱。
 
-怎么说：
+## 下一处去哪
 
-- call 说去哪、打什么：“清完去打蓝 buff”“下一波兵到了，回中路吃线”“红 buff 8 秒刷新，现在过去”。
-- 他正在该刷的地方刷着、下一步也已经说过，就 speak=false。
+farm 已经替你把账算好了：从他现在的位置，最快能打上的资源，从早到晚排。
+
+- 从上往下看，第一个安全的、不是队友正在收的，就是下一处。what 以 enemy_ 开头的在对面半场，要先过“进不进对面野区”那一条。
+- 带 back_in_s 的是还没刷新的：walk_s 和 back_in_s 差不多时，现在动身正好。
+- 条目里的 allies 是已经在那里的队友：队友在打的野怪、队友在收的兵线，不要去分，除非那本来就是他这个位置的（线上英雄自己的线、打野自己的野）。enemies 是在那里的敌人：有敌人守着的资源先跳过。
+- 他手上这一处快打完时就说下一处，让他不用停下来想。不要来回折返：两处差不多远时，挑打完之后旁边还有下一处的那个。
+- gold_last_min 明显低于 {GOLD_TARGET}，是这一分钟有空转（走路、等刷新、阵亡、站在没钱的地方）。在 call 里给出 farm 里最近的一处。
+
+## 线上的英雄：兵线优先
+
+- 兵线每 33 秒一波（见 wave）。兵到线上的时候他要在线上：兵还在的时候，不要叫他离开线去打野。
+- 两波兵之间才去吃别的：这一波清完了，离下一批兵到线上（wave.at_mid_lane_in_s）还有空，而 farm 里有走路几秒就到的野怪或者快刷新的，就叫他去打一组，再赶在兵到之前回来。来回的路加上打的时间要比这个空短。
+- lanes 里没有列出他这条路，不代表线清完了（小兵的点常被英雄头像盖住）。按 wave 估：上一波出门已经 18 到 33 秒，线上多半有兵。
+
+## 人头和打架
+
+你看不到血量，一场架打不打得过，玩家自己在屏幕上看得见。你能看的是人数。near_me 是他身边现在有哪些队友和敌人；下面说的“他这一组”是他自己加上 near_me.allies。
+
+- near_me.enemies 不为空，他多半已经在打或者马上要打。他这一组不比身边的敌人少，就不要叫他撤，也不要叫他去别处刷：要么不说话，要么只报人数（“三打二，可以打”）。位置不明的敌人不是叫停的理由。上一版规则在三段录像里这样叫停了 7 次，其中 5 次玩家没走，30 秒内拿到了人头。
+- 身边的敌人比他这一组多，或者他一个人在对面半场、身边有敌人：叫他撤，报出人数（“一打二，撤”）。这是最要紧的一句，立刻说。
+- 顺路抓人：他从一处去下一处要路过一条线，那条线上的敌人压过了河道靠我方一侧、旁边有我方队友、敌方打野在另一边露头或者阵亡，就提醒顺路抓一波，抓完接着刷。
+- 没有队友在旁边的单杀、追进对面塔下的人头，不提。
+
+## 进不进对面野区
+
+farm 里 what 以 enemy_ 开头的资源在对面半场。去不去，拿他这一组的人数和那里可能有的敌人比：条目里的 enemies，加上最后在那附近露头、现在看不见的敌人（unseen_s）。阵亡的不算，正在地图另一侧露头的不算，pos 为 null 的不算。
+
+- 他这一组不少于那里可能有的敌人，而且我方不落后（lead.kills 不为负，或者 alive_count 我方更多）：去拿。两三个人一起走的时候尤其如此，进去遇到人就是一场人数占优的架。
+- 他一个人，而那里可能有敌人：不去，刷自己这边的。
+- 落后、或者场上人数少的时候，只刷自己半场和靠近自己塔的兵线。
+
+## 不要死
+
+阵亡期间每秒只进 3 金币左右（八次阵亡量到每秒 2.4 到 5.3），是目标速度的五分之一上下，还要丢掉这段时间的兵线和野怪。去任何一处之前都按人数过一遍：他这一组少于那里可能有的敌人，不去。人数不吃亏的时候，不要只因为“有人看不见”就叫他回家，那样丢掉的是这一局最快的钱。
+
+## 怎么说
+
+- call 说去哪、打什么：“清完去打蓝 buff”“下一波兵到了，回中路吃线”“红 buff 8 秒刷新，现在过去”“三打二，可以打”。
+- 少说。他正在该刷的地方刷着、下一步也已经说过，就 speak=false。“补兵”“接线”“继续刷”这种他本来就在做的事不要说。对线的时候大部分时间应该是沉默的：只在两波兵之间有东西可吃、有危险、或者他错过了一波兵的时候开口。
+- 同一件事不要换个起因再说一遍。
 - read 里写现在的刷钱进度和这一句的理由，比如“最近一分钟 620，低于目标：这一分钟在河道站了十几秒”。
+- 知识库里讲刷野路线、清线、吃线、资源节奏和运营的卡片优先用。讲开团、保人、视野的卡片，只在关系到会不会死、资源拿不拿得到的时候用。
 - 写阶段讲解时，brief 写这个阶段的刷钱路线：先打什么后打什么、几分几秒该到哪、哪些钱不要漏、什么情况会丢钱。每一条仍然要有卡片依据。missing 里写知识库没讲的刷钱问题，比如这个英雄的刷野顺序、清线的技能用法。
 
 """
@@ -422,9 +461,9 @@ def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, bri
     else:
         lines += ["", "你之前的提醒：最近两分钟没有。", ""]
     lines.append(f"游戏时间 {clock(game.states[first]['g'])} 到 {clock(g)} 每一秒的战局（{i - first + 1} 行，最后一行是现在）：")
-    for k in range(first, i + 1):  # the events of the last minute are the same list from row to row: once, on the last
+    for k in range(first, i + 1):  # the events of the last minute are the same list from row to row, and what is worked out for the player is about now: once, on the last
         row = game.states[k]["s"]
-        lines.append(json.dumps({a: b for a, b in row.items() if a != "lane_names" and (k == i or a != "last_minute")}, ensure_ascii=False, separators=(",", ":")))
+        lines.append(json.dumps({a: b for a, b in row.items() if a != "lane_names" and (k == i or a not in NOW_ONLY)}, ensure_ascii=False, separators=(",", ":")))
     if brief:
         how, where = ("怎么刷钱最快", f"“{mode.name}”和“阶段讲解”两节") if mode.gold_per_min else ("怎么打", "“阶段讲解”一节")
         lines += ["", f"这一次要写阶段讲解：「{brief.name}」。在 brief 里写这个阶段{game.hero or '这个英雄'}（{role}）{how}，最多 {BRIEF_MAX} 条，按规则里{where}；提醒照常决定。"]
@@ -563,8 +602,10 @@ def _failure(e: Exception, model: str) -> dict:
     who = "OpenAI" if provider(model) == "openai" else "Claude"
     if kind == "AuthenticationError" or (kind in ("TypeError", "OpenAIError") and ("authentication" in text or "api_key" in text)):
         return {"error": "auth", "message": f"没有可用的 {who} API 登录。{sign_in(model)}"}
-    if "credit balance" in text or "insufficient_quota" in text:
-        return {"error": "credits", "message": f"{who} API 账户余额不足，这次没有调用成功。"}
+    body = getattr(e, "body", None)
+    told = " ".join(str(x) for x in (text, getattr(e, "code", ""), getattr(e, "type", ""), *(body.values() if isinstance(body, dict) else ()))).lower()
+    if any(w in told for w in ("credit balance", "insufficient_quota", "credit_balance_exhausted", "no credits remaining")):  # OpenAI says this with the same 429 as a rate limit
+        return {"error": "credits", "message": f"{who} API 账户余额用完了，这次没有调用成功。充值之后再试。"}
     if kind == "RateLimitError":
         return {"error": "rate_limit", "message": "调用太频繁，被限流了。把间隔调大一点。"}
     if kind == "APITimeoutError":

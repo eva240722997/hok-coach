@@ -497,6 +497,24 @@ announcer's fixed voice lines as a second source for events.
   times, respawn periods, protection windows. These change between seasons, so
   each video is tagged with its season.
 
+Built of the above for the coach (2026-12-17, in `state.py`, with the constants
+measured in the three sample games and not yet in a season file):
+
+- when a camp of the player's side is due back: the game time it was read as
+  taken, plus 70 s for a small camp and 90 s for a buff, once it has stayed
+  away 6 s, and dropped when it is 6 s overdue and still away. A countdown
+  the map shows is believed first. Before 0:30 every camp is due at 0:30.
+  Not for the enemy's camps (section 8);
+- the minion clock: a wave leaves each base at 0:15 and every 33 s and is at
+  the middle of its lane 18 s later;
+- who is beside the player: heroes seen in the last 5 s within 0.15 of the
+  map of him;
+- the sources of gold he could be at soonest: every camp that is up or has a
+  return time, and every wave whose place is known, with the walk to it in a
+  straight line at 0.04 of the map a second, the wait for it, and the heroes
+  within 0.12 of it; ordered by the longer of the walk and the wait, the
+  first six. A dead player's walk starts at his base.
+
 ### Outputs per video
 
 | File | Content | Rate |
@@ -735,16 +753,50 @@ What the model is given, and what it answers:
   on cards. The page starts a new session when the mode changes, so the coach
   does not carry calls made for another aim.
 
-  Two numbers in the mode's rules are measurements from the sample games, not
-  memories of the game. A player earns about 3 gold a second while dead
-  (eight deaths in three games: 2.4 to 5.3 a second, and once 9.5, which was
-  not looked into), a fifth of the target rate. And a game that ended at 999 a
-  minute was not at 1000 from the start: the jungler of the first sample game
-  had 782 a minute at 2:00, 938 at 4:00 and passed 1000 at 10:00. The coach
-  is given that curve so that it does not call the first minutes a failure.
-  What a wave, a camp or a kill pays is in neither the state nor the rules:
-  the coach ranks sources by where they are and whether they are up, not by
-  an amount.
+  The numbers in the mode's rules are measurements from the sample games, not
+  memories of the game (section 8 has the tables). A player earns about 3 gold
+  a second while dead (eight deaths in three games: 2.4 to 5.3 a second, and
+  once 9.5, which was not looked into), a fifth of the target rate. A game
+  that ended at 999 a minute was not at 1000 from the start: the jungler of
+  the first sample game had 782 a minute at 2:00, 938 at 4:00 and passed 1000
+  at 10:00, and the coach is given that curve so that it does not call the
+  first minutes a failure. And what each source pays: a small camp about 60
+  every 70 s, a buff 100 to 135 every 90 s, a wave eaten whole 220 to 270
+  every 33 s, a kill 150 to 200, 155 a minute that comes by itself. The sum
+  the coach is given follows from those: a player's own jungle taken the
+  moment it comes back is at most about 500 a minute and a lane 400 to 500,
+  so either alone is 550 to 650 with what comes by itself, and 1000 takes
+  both, and kills and towers besides.
+
+  The mode was judged and rewritten the day it was made (2026-12-17, the user:
+  "be the judge to do another iteration of investigation to make it better").
+  The first rules treated a kill and a step into the enemy's jungle as
+  gambles ("没把握的人头不追", "有敌人看不见…不要赌"). Run over stretches of
+  the three sample games with each call set beside what the player did in the
+  next half minute (`coach.judge`, `hok judge`), that coach sent the player
+  away from enemies beside him seven times when his group was no smaller than
+  theirs, and five of those times he stayed and made a kill within the half
+  minute. Kills were 24 % of the pro jungler's income. In lane it spoke at
+  every question, a third of the time to say what the marksman was already
+  doing, and it sent him to a camp while the wave was on the lane. What was
+  changed:
+
+  - the state works out what the model was getting wrong by arithmetic over
+    coordinates: `farm`, `near_me`, `wave` and `camps_back_est_s` (P4);
+  - the rules give the payouts and the sum above;
+  - the next source is the first safe one in `farm` that no teammate is on;
+  - a laner is on his lane when the wave is, and takes a camp only in the gap
+    before the next wave reaches the lane;
+  - a fight and the enemy's jungle go by numbers: the player's group (he and
+    the teammates beside him) against the enemies who could be there. The
+    coach cannot see health, so when enemies are beside him and he is not
+    outnumbered it keeps quiet or says the count; outnumbered, or alone in
+    the enemy's half with an enemy on him, it calls him out at once. An enemy
+    whose place is not known is not a reason to call him off;
+  - silence while he farms where he should, and nothing said twice.
+
+  Section 8 has what the judging counted before and after, and what it could
+  not show.
 - It is told what the state does not hold (health, mana, levels, items, the
   teams' gold, who killed whom, who lanes against whom), and it gets the
   game's names: 小龙 and 大龙 by the icon in each pit, each side's red and
@@ -792,9 +844,16 @@ With the rules for briefings and strength (2026-12-17) the fixed part is
 the call that also carries a briefing about $0.013 and 7 to 9 s (350 to 490
 tokens out), seven of them a game.
 
-The 极速刷钱 mode adds about 1 000 tokens to the fixed part (40 700 for the
-jungle guide), cached like the rest: a call costs what it does in the
-standard mode, and a change of mode is one more cache write.
+The 极速刷钱 mode adds its rules to the fixed part (42 100 tokens with the
+jungle guide after the rewrite of 2026-12-17), cached like the rest, and a
+change of mode is one more cache write. With the parts of the state that are
+worked out for the coach a question is about 3 400 tokens: $0.012 a call in
+the judged runs, $0.116 for the first of a guide.
+
+OpenAI answers an account that is out of credit with the status of a rate
+limit and no word of quota in the message (type `insufficient_quota`, code
+`credit_balance_exhausted`). The coach reads the error's type and code and
+says the credit is used up, where it used to say "asked too often".
 
 The first call of a guide writes the cache: 3 to 13 s, and $0.04 to $0.10.
 The Claude path is checked against the SDK over a test transport only: no call
@@ -1176,6 +1235,116 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
   end screen is the only check: no value in the middle of a game was checked.
   A video that joins a game late has no total and no rate over the game, only
   the last minute.
+
+- **Measured: where gold comes from** (2026-12-17).
+
+  Every rise of the player's unspent gold in the three sample games, set
+  against what happened in the same second or two (a kill of his, a camp or
+  buff that went while he stood at it, a tower, a river monster), and steps
+  of 3 as the gold that comes by itself. Gold a minute by source:
+
+  | source | 澜, jungle (985) | 莱西奥, farm lane (893) | 李白, jungle (695) |
+  |---|---|---|---|
+  | minions, and rises matched to nothing | 313 | 419 | 228 |
+  | his own kills | 238 (20 kills) | 167 (11) | 61 (4) |
+  | by itself | 155 | 156 | 157 |
+  | small camps | 115 | 40 | 98 |
+  | buffs | 99 | 58 | 74 |
+  | towers | 41 | 16 | 38 |
+  | river monsters, assists | 24 | 39 | 41 |
+
+  One payment: a kill 150 to 210 for 29 of 35 and 235 to 420 for the other
+  six (why was not looked into); an assist 25 to 53 (twice 110 to 120); a
+  small camp 26 to 159, 41 of 51 between 40 and 100, the middle one 62; a
+  buff 100 to 137 for 23 of 32 (40 to 156); a tower 42 to 135 to each of the
+  team; a river monster 42 to 180 (11 of them). The marksman's first row was
+  497 a minute in his first two minutes and 396 in the next two, which at a
+  wave every 33 s is 220 to 270 a wave. The first row is what is left over,
+  so it holds every payment the matching missed, and the split is only as
+  good as the events: a camp counts as his when it went while he stood within
+  0.1 of the map of it.
+
+  Times: a small camp was read as back 69 to 73 s after it was read as taken
+  and a buff 87 to 94 s, in all three games; longer gaps are returns the
+  reader missed under a hero's portrait. A wave was first seen leaving a base
+  at 14.5 to 15.8 s after each multiple of 33 s (three lanes, three games)
+  and was at the middle of its lane 17 to 18 s later (the median of each lane
+  of each game, 7 to 16 waves each). The player's own speed while moving was
+  0.039 to 0.041 of the map a second (the median of each game).
+
+  The return time reckoned from those, scored against every return the reader
+  saw: for the player's side, 115 returns had an estimate standing when the
+  camp came back, 102 within 6 s of it, and the other 13 came back sooner
+  than said, by 7 to 69 s; 23 more had none (a countdown was read instead, or
+  the estimate had been dropped as overdue). For the enemy's side 35 of 81
+  were within 6 s and 46 came back sooner, by up to 83 s: the map shows an
+  enemy camp gone when someone next looks at it. So the enemy's are not
+  reckoned.
+
+- **Measured: the 极速刷钱 coach, judged** (2026-12-17, `hok judge`).
+
+  Three stretches, `gpt-6.2-sol` at low effort, the coach's memory of the
+  game kept through each as on the page. Counted by rule: calls that sent the
+  player away (撤, 退, 别追, 回头 and the like in the call) while enemies were
+  within 0.15 of the map of him and his group was no smaller than theirs, and
+  of those the ones after which he stayed and made a kill within 30 s.
+
+  | stretch | rules | questions | calls | sent away, not outnumbered | then he made a kill |
+  |---|---|---|---|---|---|
+  | 澜 0:59 to 3:29, every 5 s | first | 31 | 15 | 2 | 2 |
+  | | rewritten | 31 | 12 | 1 | 1 |
+  | 莱西奥 0:29 to 2:29, every 10 s | first | 13 | 13 | 4 | 3 |
+  | | final | 13 | 6 | 0 | 0 |
+  | 李白 4:29 to 6:29, every 10 s | first | 13 | 8 | 1 | 0 |
+  | | final | 13 | 8 | 1 | 0 |
+  | 澜 2:29 to 4:24, every 5 s | final | 24 | 9 | 2 | 1 |
+
+  "Rewritten" is the first rewrite; "final" has the paragraphs on fights and
+  the enemy's jungle put as a comparison of numbers, after the second row
+  showed two calls made on a rule of that rewrite ("do not go where two
+  enemies are out of sight"). No death came within 10 s of a question
+  without a call to leave, under any rules.
+
+  Read by eye, each call against the player's next 20 s:
+
+  - 澜 (20/1/2), first rules: 7 calls were what he then did, 4 were
+    something else that could be defended, and 4 would have cost him: at 1:49
+    and 2:14 it sent him to his camps 2 s before kills (922 and 562 gold in
+    the half minute), at 3:24 and 3:29 out of the enemy's jungle where, four
+    kills ahead and five against four, he took a kill, a camp and the red
+    buff (608 and 697). Rewritten: 6, 4 and 2. It kept quiet from 1:49 to
+    2:14, and called the buffs before they were back ("自家红9秒刷新，现在转
+    去收自家红", from the reckoned return).
+  - 莱西奥 (12/2/4), first rules: 4 calls were what he then did, 4 told him
+    what he was doing, 4 would have cost him (off the lane to a camp with the
+    wave there, or away before a kill), and one sent him back at two against
+    three, where he made a kill. Final: 4, none, none, and the same one; one
+    more was something else.
+  - 李白 (4/5/5): the two calls to leave came 2 s and 4 s before he died,
+    under both rules. The rest were the camps and buffs he went to.
+  - 澜 2:29 to 4:24, final rules: 5 calls were what he then did, 3 something
+    else, 1 would have cost him. From 3:34 on the stretch had not been looked
+    at before: 11 questions, 4 calls, 3 of them what he then did ("刚拿人头，
+    五打四，和瑶一起反敌方红", and he took it 12 s later), the fourth not
+    checkable from the events.
+
+  What is left, and what this does not show. At 2:59 the pro, alone at the
+  edge of the enemy's jungle with one enemy on him, was told to leave under
+  every version, and made the kill 3 s later; at 4:29 of his game 李白 stood
+  the same way, was told the same, and died 2 s later. The state has no
+  health, and by the map the two are one case. The coach does not find the
+  gank the pro makes between camps (1:24 to 1:44). Nobody follows a call on
+  a recording, so no gold is measured: the counts are of calls that would
+  have taken the player from what paid him. The three players are strong
+  ones, and a rule that leaves a fight to a player who is not outnumbered
+  suits them. The stretches of the first two games, and 澜's up to 3:29,
+  were looked at while the rules were changed; only 3:34 to 4:24 was not,
+  and the run that held it ended at 4:24, seven questions short, when the
+  API stopped answering. The sentences of fact in the rules (what each source pays,
+  the estimate's error, gold while dead) were corrected against the tables
+  above after the last run, and the rules as they now stand have not been
+  run. The standard mode is sent the same new
+  parts of the state and was not judged. 138 questions answered, $2.50.
 
 - **Measured: river monsters and buffs by name** (2026-12-17).
 

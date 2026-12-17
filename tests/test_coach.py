@@ -32,7 +32,19 @@ def guide(monkeypatch, tmp_path):
 
 
 def brief(g: int, enemy_x: float) -> dict:
-    return {"game_time": A.clock(g), "score": {"ally": 1, "enemy": 0}, "me": {"hero": "澜", "pos": [0.3, 0.3], "zone": "own_side_bot"}, "allies": [{"hero": "瑶", "pos": [0.2, 0.2]}], "enemies": [{"hero": "李信", "pos": [enemy_x, 0.5], "zone": "mid_lane"}], "last_minute": ["0:10 enemy kill"], "marker": f"state-of-{g}"}
+    return {
+        "game_time": A.clock(g),
+        "score": {"ally": 1, "enemy": 0},
+        "me": {"hero": "澜", "pos": [0.3, 0.3], "zone": "own_side_bot"},
+        "allies": [{"hero": "瑶", "pos": [0.2, 0.2]}],
+        "enemies": [{"hero": "李信", "pos": [enemy_x, 0.5], "zone": "mid_lane"}],
+        "last_minute": ["0:10 enemy kill"],
+        "near_me": {"allies": ["瑶"], "enemies": []},
+        "farm": [{"what": "ally_camp_1", "walk_s": 3}],
+        "wave": {"left_s_ago": 5, "next_in_s": 28, "at_mid_lane_in_s": 13},
+        "camps_back_est_s": {"ally_camp_2": 40.0},
+        "marker": f"state-of-{g}",
+    }
 
 
 def game() -> A.Game:
@@ -57,6 +69,7 @@ def test_the_coach_is_told_every_second_since_it_last_asked_never_after(guide):
     assert "游戏时间 0:56 到 1:00 每一秒的战局（5 行，最后一行是现在）" in text and [r["game_time"] for r in rows] == ["0:56", "0:57", "0:58", "0:59", "1:00"]
     assert [r["enemies"][0]["pos"][0] for r in rows] == [0.556, 0.557, 0.558, 0.559, 0.56]  # each second in full, so the way a hero moves can be read
     assert ["last_minute" in r for r in rows] == [False, False, False, False, True]  # the same list from row to row: once
+    assert all([k in r for r in rows] == [False, False, False, False, True] for k in A.NOW_ONLY)  # what is worked out for the player is about now
     assert "state-of-61" not in text and "这句还没说" not in text
     assert "- 0:30 去河道" in text and "（上一句是 1 秒前说的）" in text
     assert "玩家用澜（打野）" in text and "敌方：李信" in text
@@ -178,6 +191,8 @@ def fake_gpt(answer: dict | None = None, status: int = 200, state: str = "comple
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         sent.append((request, json.loads(request.content)))
+        if status == 429:  # what OpenAI answers when an account's credit has run out: a rate limit's status, and no word of quota in the message
+            return httpx2.Response(429, json={"error": {"message": "You have no credits remaining. Add credits to continue using the API.", "type": "insufficient_quota", "code": "credit_balance_exhausted"}})
         if status != 200:
             return httpx2.Response(status, json={"error": {"message": "Incorrect API key provided", "type": "invalid_request_error", "code": "invalid_api_key"}})
         part = {"type": "refusal", "refusal": "no"} if refusal else {"type": "output_text", "text": json.dumps(answer, ensure_ascii=False), "annotations": []}
@@ -209,6 +224,8 @@ def test_a_gpt_model_is_asked_the_same_thing_through_its_own_sdk(guide):
     assert A.Coach(fake_gpt({"speak": True}, state="incomplete")[0]).tick(game(), 80.0, [])["message"] == "模型的回答读不出来（输出被截断）"
     denied = A.Coach(fake_gpt(status=401)[0]).tick(game(), 80.0, [])
     assert denied["error"] == "auth" and "OPENAI_API_KEY" in denied["message"]
+    spent = A.Coach(fake_gpt(status=429)[0]).tick(game(), 80.0, [])
+    assert spent["error"] == "credits" and "余额用完了" in spent["message"]  # not "asked too often": waiting does not bring credit back
 
 
 def test_which_sign_in_a_model_needs(monkeypatch):

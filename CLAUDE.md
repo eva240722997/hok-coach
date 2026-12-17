@@ -35,7 +35,11 @@ order and which parts exist.
   standard one, and 极速刷钱 (`--mode gold`), in which every call is about
   making gold fastest against 1000 a minute. A mode adds a section to the
   rules; a number in it is one measured in the videos, never one remembered
-  from the game.
+  from the game. A change to a mode's rules is judged before it is kept:
+  `uv run hok judge <id> --from 1:00 --to 3:30 --mode gold --tag <name>` puts
+  each call beside what the player did next, and `--score <name> ...` counts
+  saved runs without calling the model. A stretch that was looked at while
+  changing the rules is spent, like a check sheet: score a new one too.
   The rules and the role's guide go first in the request and must stay
   byte-for-byte the same from call to call (the API caches them); anything that
   changes goes in the user message.
@@ -98,6 +102,11 @@ order and which parts exist.
   (`state.Income`), fed every HUD reading. A rise too large for one step is a
   misread coming or going and is not income. The check is the end screen's
   figure for the player.
+- What a state works out for the coach (`farm`, `near_me`, `wave`,
+  `camps_back_est_s`, in `state.brief`) uses constants measured in the sample
+  games, at the top of `state.py`. A camp's return is reckoned only for the
+  player's side: scored against the returns the reader saw, the enemy's were
+  right less than half the time.
 - A tower's minimap icon is its health bar: it empties from the top as the
   tower loses health, and a drained icon is a standing tower. Only plain map
   is a fallen one.

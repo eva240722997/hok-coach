@@ -16,6 +16,12 @@ What the player has earned is not on the screen in play, but his unspent gold is
 `Income` adds up its rises, so a state says what he has made so far, a minute's worth of
 it over the game, and what the last minute brought.
 
+Some things a coach needs are worked out here because a reader of the JSON would have to
+do sums over coordinates to get them: when a camp taken a while ago is due back (the
+game's rule, measured in the sample games), when the next minion wave leaves the bases,
+who is within a fight's reach of the player, and which sources of gold he could be at
+soonest (`farm`: the longer of the walk there and the wait for it).
+
 The state at a moment is built only from readings made at that moment or before it, the
 way a coach watching live would have it: a hero not on the minimap keeps the place it
 was last seen with the age of that sighting, a tower counts as fallen once `FALL_N`
@@ -30,6 +36,7 @@ which of top and bot is the clash lane depends on the side, which no reader repo
 
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import math
@@ -76,6 +83,18 @@ RIVER_HALF = 0.1  # x + y this close to 1 is the river: it runs corner to corner
 BUFFS = {"ally_buff_top": "ally_blue_buff", "ally_buff_bot": "ally_red_buff", "enemy_buff_top": "enemy_red_buff", "enemy_buff_bot": "enemy_blue_buff"}
 RIVER = {"beast": "小龙", "dragon": "大龙"}  # the gold icon is the Tyrant (暴君), the purple one the Overlord (主宰), in the words players use
 LANE_NAMES = ("发育路", "对抗路")  # the side lane on the Tyrant's side of the river, and the one on the Overlord's
+CAMP_BACK_S = 70.0  # a small camp is back this long after it was taken (three games: 69 to 73 s from the reading that it went to the reading that it is back)
+BUFF_BACK_S = 90.0  # a buff (87 to 94 s)
+CAMPS_FIRST_S = 30.0  # every camp and buff first comes at this game time
+BACK_LATE_S = 6.0  # a camp still away this long after it was due was taken again unseen, or its marker is covered: the guess is dropped
+BACK_SURE_S = 6.0  # a camp must have stayed away this long before its return is reckoned: a marker read as gone for a few seconds comes back by itself
+WAVE_FIRST_S = 15.0  # a minion wave walks out of each base at this game time and every WAVE_EVERY_S after it (three games, all three lanes, within a second or two)
+WAVE_EVERY_S = 33.0
+WAVE_WALK_S = 18.0  # and is at the middle of its lane this long after (17 to 18 s on all three lanes, three games)
+WALK = 0.04  # fractions of the minimap a hero walks in a second (the player's median while moving, three games: 0.039 to 0.041)
+AROUND = 0.15  # a hero this close to the player is with him, or on him
+AT_SOURCE = 0.12  # a hero this close to a camp or a wave is at it
+FARM_N = 6  # sources of gold listed for the player, soonest first
 GOLD_STEP = 800  # unspent gold rising by more than this between two readings is a misread coming or going, not income (the most real income in one step, in three games: 420; one misread: 88 618)
 GOLD_AWAY = 30  # ...and by this much more for each second the reading was away
 GOLD_LAST_S = 60.0  # the stretch "the last minute" of income is counted over
@@ -447,6 +466,7 @@ class Fuser:
         self.run: dict[str, tuple[str, int, float]] = {}  # a place's current run of equal readings: value, length, start (game s)
         self.stable: dict[str, str] = {}  # the state a place has settled in
         self.fallen: dict[str, float] = {}  # tower -> game time it fell
+        self.taken: dict[str, float] = {}  # camp or buff -> game time it was taken, while it stays away
         self.count: dict[str, Countdown] = {}  # the countdown beside a camp or a pit
         self.lanes: dict[str, tuple[float, list[float], list[float]]] = {}
         self.events: list[Event] = []
@@ -501,6 +521,10 @@ class Fuser:
                     self.event(EventType.TOWER_DESTROYED, since, t, team=Team(name.split("_")[0]), detail={"tower": name}, sources=["minimap"])
             elif n >= TAKEN_N and self.stable.get(name) != value:
                 before, self.stable[name] = self.stable.get(name), value
+                if kind in ("camp", "buff"):
+                    self.taken.pop(name, None)
+                    if value == "down" and before is not None:
+                        self.taken[name] = since
                 if before is None:
                     continue
                 if kind == "river":
@@ -611,6 +635,14 @@ class Fuser:
                 c = Camp(id=name, alive=_obs(up, 0.8, age, "minimap"))
                 if left is not None and left > 0 and not up:
                     c.respawn_in_s = Obs(v=round(left, 1), conf=0.8, state=Vis.INFERRED, age_s=read, src="minimap.countdown")
+                elif not up:  # no countdown on the map: when the game's own rule has it back
+                    due = None
+                    if g < CAMPS_FIRST_S:
+                        due = CAMPS_FIRST_S
+                    elif name in self.taken and name.startswith("ally"):  # only on the player's side: the map shows an enemy camp gone when someone next looks, not when it went
+                        due = self.taken[name] + (BUFF_BACK_S if kind == "buff" else CAMP_BACK_S)
+                    if due is not None and due - g > -BACK_LATE_S and g - self.taken.get(name, -BACK_SURE_S) >= BACK_SURE_S:
+                        c.respawn_in_s = Obs(v=round(max(0.0, due - g), 1), conf=0.6, state=Vis.INFERRED, age_s=round(g - self.taken.get(name, 0.0), 1), src="rule.respawn")
                 camps.append(c)
             else:
                 team, lane, tier = _tower(name)
@@ -811,9 +843,10 @@ def brief(s: GameState) -> dict:
     if s.derived.get("towers_low"):
         out["towers_low"] = s.derived["towers_low"]
     out["camps_up"] = [label(c.id) for c in s.map.camps if c.alive.v]
-    back = {label(c.id): c.respawn_in_s.v for c in s.map.camps if c.respawn_in_s.v is not None}
-    if back:
-        out["camps_back_in_s"] = back
+    for key, src in (("camps_back_in_s", "minimap.countdown"), ("camps_back_est_s", "rule.respawn")):  # read off the map's own countdown; reckoned from when it was taken
+        back = {label(c.id): c.respawn_in_s.v for c in s.map.camps if c.respawn_in_s.v is not None and c.respawn_in_s.src == src}
+        if back:
+            out[key] = back
     out["river"] = {}
     for o in s.map.objectives:
         pit, _, icon = o.kind.partition(":")
@@ -824,6 +857,39 @@ def brief(s: GameState) -> dict:
         out["lane_names"] = dict(zip(("top", "bot") if tyrant == "river_top" else ("bot", "top"), LANE_NAMES))
     if s.map.lanes:
         out["lanes"] = {x.lane.value: {"front": x.front.v, "ally_groups": x.ally_minions.v, "enemy_groups": x.enemy_minions.v} for x in s.map.lanes}
+    g = s.game_time_s.v or 0.0
+    ago = (g - WAVE_FIRST_S) % WAVE_EVERY_S
+    if g >= WAVE_FIRST_S:
+        out["wave"] = {"left_s_ago": round(ago), "next_in_s": round(WAVE_EVERY_S - ago), "at_mid_lane_in_s": round(WAVE_WALK_S - ago if ago < WAVE_WALK_S else WAVE_EVERY_S - ago + WAVE_WALK_S)}
+    else:
+        out["wave"] = {"next_in_s": round(WAVE_FIRST_S - g), "at_mid_lane_in_s": round(WAVE_FIRST_S - g + WAVE_WALK_S)}
+    if me and (me.pos.v or me.alive.v is False):
+        mine = _places()["ally_base"] if me.alive.v is False else (me.pos.v.x, me.pos.v.y)  # a dead player sets out from his base
+        others = [(h, (h.pos.v.x, h.pos.v.y)) for h in s.heroes if not h.is_self and h.alive.v is not False and h.pos.v and h.pos.age_s <= 5]
+
+        def at(point, team, reach=AT_SOURCE) -> list[str]:
+            return [h.hero for h, where in others if h.team is team and math.dist(where, point) <= reach]
+
+        if me.alive.v is not False and me.pos.age_s <= FRESH_S:
+            out["near_me"] = {"allies": at(mine, Team.ALLY, AROUND), "enemies": at(mine, Team.ENEMY, AROUND)}
+        found = []
+        for c in s.map.camps:
+            wait = 0.0 if c.alive.v else c.respawn_in_s.v
+            if wait is not None and c.id in _places():
+                found.append((label(c.id), _places()[c.id], wait))
+        for x in s.map.lanes:
+            if x.front.v is not None:
+                found.append((f"wave_{x.lane.value}", _along(x.lane.value, x.front.v), 0.0))
+        farm = []
+        for what, where, wait in found:
+            walk = math.dist(mine, where) / WALK
+            d: dict = {"what": what, "walk_s": round(walk)}
+            if wait > 0:
+                d["back_in_s"] = round(wait)
+            d |= {k: v for k, v in (("allies", at(where, Team.ALLY)), ("enemies", at(where, Team.ENEMY))) if v}
+            farm.append((max(walk, wait), d))
+        if farm:
+            out["farm"] = [d for _, d in sorted(farm, key=lambda x: x[0])[:FARM_N]]  # soonest first: the longer of the walk and the wait
     if s.derived.get("cooldowns_s"):
         out["cooldowns_s"] = s.derived["cooldowns_s"]
     by_slot = {h.slot: h.hero for h in s.heroes}
@@ -841,6 +907,28 @@ def brief(s: GameState) -> dict:
     out["last_minute"] = events
     out["minimap_shown"] = s.derived.get("minimap_shown", False)
     return out
+
+
+@functools.cache
+def _places() -> dict[str, tuple[float, float]]:
+    return {name: (x["x"], x["y"]) for name, x in sites_pov().items()}
+
+
+@functools.cache
+def _paths() -> dict[str, list[list[float]]]:
+    return lanes_pov()
+
+
+def _along(lane: str, part: float) -> tuple[float, float]:
+    """The place on the map that lies `part` of the way along a lane, 0 at the player's base and 1 at the enemy's."""
+    path = _paths()[lane]
+    legs = [math.dist(a, b) for a, b in itertools.pairwise(path)]
+    left = max(0.0, min(1.0, part)) * sum(legs)
+    for (a, b), leg in zip(itertools.pairwise(path), legs, strict=True):
+        if left <= leg and leg > 0:
+            return (a[0] + (b[0] - a[0]) * left / leg, a[1] + (b[1] - a[1]) * left / leg)
+        left -= leg
+    return (path[-1][0], path[-1][1])
 
 
 def at(states: list[GameState], game_s: float, match: str | None = None) -> GameState | None:

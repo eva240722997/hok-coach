@@ -205,12 +205,29 @@ the fusion adds up its rises (a fall is a purchase): `earned` so far,
 `gold_per_min` over the game, and `gold_last_min`. Against the end screens of
 the three sample games the sum was 0.4 % under, 0.6 % under and 1.5 % over.
 
+Four things in a state are worked out, not read, because a reader of the JSON
+would have to do sums over coordinates to get them. Each rests on a number
+measured in the sample games:
+
+- `camps_back_est_s`: when a camp of the player's side that was taken is due
+  back, 70 s for a small camp and 90 s for a buff. A countdown the map itself
+  shows (`camps_back_in_s`) is believed first. The enemy's camps are not
+  reckoned: the map shows one gone when someone next looks, not when it went.
+- `wave`: the minion clock. A wave leaves each base at 0:15 and every 33 s,
+  and is at the middle of its lane 18 s later.
+- `near_me`: the teammates and enemies within a fight's reach of the player.
+- `farm`: the sources of gold he could be at soonest (camps, buffs, the waves
+  whose place is known), each with the walk to it, the wait for it and who
+  stands at it.
+
 ## The coach, on a recorded game
 
 ```sh
 uv run hok serve --open          # http://127.0.0.1:8791; --model and --effort choose the model
 uv run hok coach <id> --at 6:40  # one call from the command line; --dry prints what would be sent
 uv run hok coach <id> --at 6:40 --mode gold   # the same moment in the 极速刷钱 mode
+uv run hok judge <id> --from 1:00 --to 3:30 --mode gold --tag r4   # the coach over a stretch, judged; a paid call a question
+uv run hok judge <id> --score r1 r4                                 # the counts of saved runs, no call
 ```
 
 The page plays a game that has a `state.jsonl`. Left: the video, a drawing of
@@ -233,11 +250,26 @@ dying) before it speaks.
 The page's 模式 menu chooses what the coach is for. 标准 coaches the game as the
 guides teach it. 极速刷钱 puts one thing first, gold a minute against a target
 of 1000: every call says where to go and what to take next so that the gold
-keeps coming (the wave no teammate is on, the camp about to come back, no
-detours for fights that pay nothing, no deaths), every briefing is the stage's
-farming route, and a strip above the calls shows what the player has earned,
-his rate over the game and over the last minute, and how far that is from the
-target. Changing the mode starts the coach's memory of the game again.
+keeps coming, every briefing is the stage's farming route, and a strip above
+the calls shows what the player has earned, his rate over the game and over
+the last minute, and how far that is from the target. Changing the mode starts
+the coach's memory of the game again.
+
+The mode's rules hold what each source pays, measured in the sample games (a
+small camp about 60, a buff 100 to 135, a wave 220 to 270, a kill 150 to 200),
+and what follows from it: a jungle or a lane alone is at most 550 to 650 a minute, so
+1000 takes both and kills besides. The next source is the first safe one in
+`farm`. A laner is on his lane when the wave is and takes a camp between
+waves. Whether to fight or to enter the enemy's jungle goes by numbers, the
+player's group against the enemies who could be there: the coach cannot see
+health, so it does not call him out of a fight he is not outnumbered in, and
+it calls him out at once when he is.
+
+`hok judge` is how a change to those rules is checked. It runs the coach over
+a stretch of a recorded game and prints each call beside what the player did
+in the next half minute and what that paid, and it counts the calls that sent
+him away from enemies beside him when he was not outnumbered. Nobody follows
+the calls on a recording, so what a call would have earned is not measured.
 
 The model is `gpt-6.2-sol` and needs `OPENAI_API_KEY`; `--model
 claude-opus-5-5` asks Claude instead and needs a Claude API sign-in (`ant auth

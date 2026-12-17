@@ -258,6 +258,44 @@ def cmd_coach(args) -> int:
     return 0
 
 
+def cmd_judge(args) -> int:
+    """The coach over a stretch of a recorded game, each call beside what the player did next; or the counts of runs already made."""
+    import json
+
+    from .coach import agent, judge
+
+    metas = _resolve(args.ids, False)
+    if args.score:
+        for tag in args.score:
+            found = [p for p in (library.video_dir(m.id) / judge.store(tag) for m in metas) if p.exists()]
+            if not found:
+                print(f"{tag}: no run saved under that name")
+                return 1
+            print(f"{tag} ({len(found)} game(s)): " + judge.summary(judge.total([judge.tally(json.loads(p.read_text(encoding='utf-8'))['rows']) for p in found])))
+        return 0
+    lo, hi = fetch.parse_time(args.start), fetch.parse_time(args.end)
+    if lo is None or hi is None:
+        print("give --from and --to (game time), or --score with the names of saved runs")
+        return 1
+    for meta in metas:
+        try:
+            rec = judge.Record.of(meta.id, args.role)
+        except (FileNotFoundError, ValueError) as e:
+            print(e)
+            return 1
+        rows = []
+        for row in judge.run(rec, lo, hi, args.every, agent.mode_of(args.mode), agent.Coach(model=args.model, effort=args.effort)):
+            rows.append(row)
+            print(judge.line(row), flush=True)
+        path = library.video_dir(meta.id) / judge.store(args.tag)
+        path.write_text(json.dumps({"video": meta.id, "mode": args.mode, "every": args.every, "model": args.model, "effort": args.effort, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"{meta.id}: {judge.summary(judge.tally(rows))} -> {path.name}")
+        if rows and rows[-1]["out"].get("error"):
+            print(f"stopped: {rows[-1]['out'].get('message') or rows[-1]['out']['error']}")
+            return 1
+    return 0
+
+
 def cmd_serve(args) -> int:
     """The coach's page in a browser on this machine."""
     from .web import server
@@ -502,7 +540,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--full", action="store_true", help="with --at: every field, with confidence and age")
     p.set_defaults(fn=cmd_state)
 
-    for name, fn, text in (("coach", cmd_coach, "what the coach says at one moment of a game (after state)"), ("serve", cmd_serve, "the coach's page: the game plays, its state streams by, the coach speaks")):
+    for name, fn, text in (
+        ("coach", cmd_coach, "what the coach says at one moment of a game (after state)"),
+        ("judge", cmd_judge, "the coach over a stretch of a game, each call beside what the player did next; every question is a paid call"),
+        ("serve", cmd_serve, "the coach's page: the game plays, its state streams by, the coach speaks"),
+    ):
         p = sub.add_parser(name, help=text)
         p.add_argument("--model", default="gpt-6.2-sol", help="the model that coaches: gpt-... through OpenAI (OPENAI_API_KEY), claude-... through Anthropic (default gpt-6.2-sol)")
         p.add_argument("--effort", default="low", choices=["none", "low", "medium", "high", "xhigh", "max"], help="how hard it thinks; low keeps a call inside the tick (none: only the GPT models that take it)")
@@ -515,6 +557,15 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--span", type=float, default=5.0, metavar="S", help="the model is given every state of this many seconds up to the moment (default 5)")
             p.add_argument("--brief", action="store_true", help="also ask for the briefing of the stage the moment is in: how the player's hero and role play it")
             p.add_argument("--mode", default="coach", choices=["coach", "gold"], help="coach: the game as the guides teach it (default). gold: 极速刷钱, every call is about making gold fastest, against 1000 a minute")
+        elif name == "judge":
+            p.add_argument("ids", nargs="+")
+            p.add_argument("--from", dest="start", metavar="TIME", help="game time of the first question, such as 1:00")
+            p.add_argument("--to", dest="end", metavar="TIME", help="game time of the last")
+            p.add_argument("--every", type=float, default=5.0, metavar="S", help="seconds of game time between questions (default 5)")
+            p.add_argument("--mode", default="coach", choices=["coach", "gold"])
+            p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam"], help="the player's role, when the video is not tagged with one")
+            p.add_argument("--tag", default="run", help="the run is saved beside the video as judge_<tag>.json (default run)")
+            p.add_argument("--score", nargs="+", metavar="TAG", help="print the counts of runs already saved, summed over the videos named, and call no model")
         else:
             p.add_argument("--port", type=int, default=8791)
             p.add_argument("--open", action="store_true", help="open the page in the browser")
