@@ -874,7 +874,12 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
 
 The engine is the same; live adds a screen source and a latency budget: rule
 triggers answer instantly, a model call every 10-20 s or on events takes a
-second or two. It reads the mirrored screen only and speaks advice; it never
+second or two. What stands between the recorded pipeline and live use: there
+is no screen source; `hok hud` and `hok map` read a whole file and settle
+some things with hindsight (the timeline fit, the cleaning of the HUD
+numbers), so each needs a form that works frame by frame; and the readers'
+speed is only partly known (re-reading the minimap of a 16-minute game at one
+frame a second took 40 s on this Mac, the HUD readers have not been timed). It reads the mirrored screen only and speaks advice; it never
 touches the game or its inputs.
 
 Clause 6.4(6) of Tencent's game licence bans playing through third-party
@@ -893,7 +898,7 @@ no such problem, and practice or custom matches are the place to try live mode.
 | 2 | Teaching distillation | First playbook for your role from your teaching videos. Built: subtitle reader and transcripts for the twenty teaching videos (`hok subs`), card format and its check (`docs/CARDS.md`, `hok cards`), cards for all twenty videos and a playbook for each of the four roles plus a general one (`hok playbook`). Cards and playbooks are local files (`kb/cards/`, `kb/playbook/`), not in the repository |
 | 3 | Minimap | Ten hero tracks, towers, camps, objectives per game. Started first at the user's request. Built: finding the minimap in a video, hero detection, team and identity, and the layers under the avatars (towers with health state, camps, buffs, river monsters, minion waves: `hok map`), each scored on checked real frames (section 8). Not built: tracking through stacks, broadcast layouts |
 | 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player; the ten heroes; the player's respawn times; cooldowns on the global client. **Stopped here by the user's decision (2026-12-16):** pop-up text, scoreboard details, shop and end screen are not built |
-| 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |
+| 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. Built: `uv run hok state <id>` (`hok.state`) writes `state.jsonl`, one GameState a second, from `hud.json`, `minimap.json`, `timers.json` and the roster; `--at 6:40` prints one in a few lines. A state holds only what was read at its moment or before (an enemy off the map keeps its last place and the age of the sighting; a tower is down after five readings in a row, about 4 s after it fell), except that the clock, score, K/D/A and gold are the readers' cleaned values and the game clock comes from a timeline fitted to the whole video. Checked against the readers' own outputs on the three games that have both readings: the kill events equal the final score and the player's own kills and deaths in all three (36-12, 22-10, 23-23), and the eleven tower falls of one game sit at the reader's own times. Not checked against hand-labelled frames. Lanes and pits are named as the minimap draws them (top, bot): the side, and so which is the clash lane, is not read. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |
 | 6 | Pro cases + review mode | Review report on one of your own games |
 | 7 | Live | Spoken calls in a practice match |
 

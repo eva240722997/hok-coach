@@ -38,3 +38,8 @@ terms:
   - {term: 二塔}
   - {term: 高地}
   - {term: 水晶}
+
+# Nicknames of heroes that the user has confirmed, nickname: official Chinese name
+# (kb/heroes.csv, column cname). A card may put the hero behind one of these into
+# `heroes` or `vs_heroes`; any other nickname stays in the text until confirmed.
+hero_nicknames: {}

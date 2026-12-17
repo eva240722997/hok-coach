@@ -52,15 +52,15 @@ line. Where it is not, leave that point out; do not guess what was meant.
 | `title` | The advice in one line |
 | `kind` | `principle`, `rule`, `timing`, `matchup`, `mechanic`, `mistake` |
 | `roles` | `clash`, `jungle`, `mid`, `farm`, `roam`. The roles the advice is for; `[]` when it is for everyone |
-| `heroes` | Only when the advice is about playing that hero. Official Chinese names from `kb/heroes.csv` (column `cname`), also where the coach uses a nickname |
+| `heroes` | Only when the advice is about playing that hero: it rests on the hero's skills, items or limits. General advice a coach merely shows on a hero carries none. In a guide about one hero, a point that could be either is tagged with the hero: an untagged card claims it holds for every hero. Official Chinese names from `kb/heroes.csv` (column `cname`), also where the coach uses a nickname and the source makes the hero certain |
 | `vs_heroes` | Only when the advice is about playing against that hero |
-| `phases` | `opening` (the first minutes, up to the first tyrant), `laning`, `mid`, `late`. Leave out when the coach ties it to no phase |
+| `phases` | `opening` (the first minutes, up to the first tyrant), `laning`, `mid`, `late`. 前期 is `opening` and `laning`, 中期 `mid`, 后期 `late`. Leave out when the coach ties it to no phase |
 | `situation` | When this applies |
 | `advice` | What to do |
 | `rationale` | Why, as the coach gave it; `""` if he gave none |
 | `exceptions` | When not to, if the coach said so. A caveat of another kind (a cost, a risk) goes into `advice` |
 | `macro_actions` | Ids from `kb/taxonomy.yaml`, with a place where it is clear: `rotate`, `gank(farm_lane)` |
-| `priority` | 1 = the heart of the video, what the coach stresses or repeats; 3 = an ordinary point; 5 = an aside |
+| `priority` | 1 = the heart of the source, what the coach stresses or repeats; 3 = an ordinary point; 5 = an aside. A guide lists its priority 1 points at the top (速记), so 1 is for the few things the coach himself puts first |
 | `evidence` | One to three places where the coach says it (below) |
 
 `situation`, `advice`, `rationale` and `title` are written in the language of the
@@ -84,9 +84,10 @@ evidence:
   last quoted line instead, so that the span does not run through the silence.
 - An article (`art_...`) has sentence numbers where a video has seconds:
   `t_start_s` is the number of the first sentence quoted and `t_end_s` the
-  number after the last one quoted (sentences 12 to 14: `12` and `15`). The
-  quote is the sentences as written. `game_time_s` only when the text names a
-  game time.
+  number after the last one quoted (sentences 12 to 14: `12` and `15`; one
+  past the last sentence of the text is fine). The quote is the sentences as
+  written, one after the other with their own punctuation. `game_time_s` only
+  when the text names a game time.
 - `game_time_s`: when the coach names a game time (四分钟 → 240), that time.
   When the advice is about the moment of the game on screen and the script
   shows the clock there, that clock. Otherwise leave it out: the clock on
@@ -118,10 +119,10 @@ evidence:
 kb/cards/<role>/<source_id>.yaml     role: mid, jungle, farm, clash, all_roles
                                      source_id: teach_1416e89f, art_0c9d2e41; card ids drop the prefix (1416e89f-01)
 
-video: teach_1416e89f
+video: teach_1416e89f  # the source id, also for an article (video: art_0c9d2e41)
 title: ...
 author: ...
-demo_hero: 妲己        # optional: the hero played in the game on screen; leave out when the video shows several
+demo_hero: 妲己        # optional: the hero played in the game on screen; leave out when the video shows several, and for an article
 cards:
   - id: 1416e89f-01
     ...
@@ -143,9 +144,9 @@ uv run hok playbook mid              # kb/playbook/mid.outline.txt + cards -> kb
 The outline (`kb/playbook/<name>.outline.txt`; the form is described at the
 top of `src/hok/knowledge/playbook.py`) orders the cards into chapters. One
 line is one point; several ids on a line are cards from different places that
-make the same point, and the guide then says how many videos made it. Put two
-cards on one line only when they say the same thing, not when they are about
-the same subject: a reader takes "同一观点" at its word. The outline adds no
+make the same point, and the guide then says how many sources made it. Put
+cards on one line only when they all say the same thing, not when they are
+about the same subject: a reader takes "同一观点" at its word. The outline adds no
 advice of its own. A card that is in no chapter and not under 不收录 (with a
 reason) fails the build, so nothing drops out unseen.
 

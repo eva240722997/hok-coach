@@ -105,6 +105,20 @@ def test_an_article_is_registered_once_and_its_cards_cite_sentences(tmp_path, mo
     assert P._source(ev) == "[某教练 第 4 句](https://example.com/mid)"
 
 
+def test_a_point_made_by_a_video_and_an_article_counts_sources(tmp_path, monkeypatch):
+    monkeypatch.setattr(library, "VIDEOS", tmp_path)
+    monkeypatch.setattr(P, "BOOKS", tmp_path)
+    art, _ = T.add(ARTICLE, title="中路攻略", author="某教练")
+    a = card(art.id, 4, 6, "那就跟着打野走，帮他提速").model_copy(update={"id": "a-01"})
+    b = card("teach_x", 10, 12, "没线权就跟打野").model_copy(update={"id": "b-01"})
+    (tmp_path / "t.outline.txt").write_text("title: 测试\nsources: mid\n## 一\na-01 b-01\n")
+    monkeypatch.setattr(P, "pool", lambda sources: ({"a-01": a, "b-01": b}, []))
+    text, problems, n = P.render("t")
+    assert problems == [] and n["videos"] == 2
+    assert "- 2 个来源都讲到这一点" in text and "来自 1 个教学视频和 1 篇文章" in text
+    assert "- 某教练《中路攻略》\n" in text  # no link, and no blank left where it would be
+
+
 def video(tmp_path, vid: str) -> None:
     (tmp_path / vid).mkdir()
     library.save(VideoMeta(id=vid, kind=VideoKind.TEACHING, title="t", source=Source(type="file", uri="x.mp4"), added_at=datetime(2026, 12, 16)))

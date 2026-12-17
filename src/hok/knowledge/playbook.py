@@ -271,13 +271,13 @@ def render(role: str) -> tuple[str, list[str], dict]:
             for i in ids[1:]:
                 out += _card(found[i], lead=False)
             if len(said_in) > 1:  # videos, not authors: one coach's words can sit on several channels
-                out.append(f"- {len(said_in)} 个视频都讲到这一点")
+                out.append(f"- {len(said_in)} 个{'来源' if any(C.by_line(v) for v in said_in) else '视频'}都讲到这一点")
             out.append("")
     out += ["## 出处", ""]
     for v in videos:
         try:
             m = library.load(v)
-            out.append(f"- {m.author or ''}《{m.title}》 {m.source.uri if m.source.type == 'url' else ''}")
+            out.append(f"- {m.author or ''}《{m.title}》 {m.source.uri if m.source.type == 'url' else ''}".rstrip())
         except FileNotFoundError:
             out.append(f"- {v}")
     out.append("")

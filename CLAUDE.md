@@ -18,6 +18,9 @@ order and which parts exist.
   else comes from `hok.hud.read.game_time`, never from video time.
 - `uv run hok map <id>` (after `hud`) reads towers, camps, buffs, river monsters
   and minion waves off the minimap into `minimap.json`.
+- `uv run hok state <id>` (after `hud` and `map`) fuses what they read into one
+  `GameState` a second (`state.jsonl`), each built only from readings up to its
+  own moment. It reads no picture itself.
 - Teaching videos are the knowledge base, not test material for the readers:
   `uv run hok subs <id>` reads the burned-in subtitles into `transcript.json`,
   `uv run hok script <id>` prints it, cards are written from it by the rules in

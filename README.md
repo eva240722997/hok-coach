@@ -163,6 +163,18 @@ uv run python -m hok.minimap.layers <id> --sheet 6 --seed 3   # check sheet of r
 uv run python -m hok.minimap.layers --score                   # score against the hand-checked sheets
 ```
 
+## One game state a second
+
+```sh
+uv run hok state <id>            # after hud and map: state.jsonl, one GameState a line
+uv run hok state <id> --at 6:40  # the state at that game time, in a few lines; --full for every field
+```
+
+The state at a moment holds only what was read at that moment or before: where
+each of the ten heroes is or was last seen and how long ago, towers, camps,
+river monsters, minion fronts, the score, the player's K/D/A, gold, respawn and
+cooldowns, and the events of the last minute.
+
 ## Teaching videos and articles: transcript and cards
 
 ```sh

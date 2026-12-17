@@ -18,7 +18,7 @@ from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, Field
 
-SCHEMA_VERSION = "0.1"
+SCHEMA_VERSION = "0.2"  # 0.2: lanes may be named as the minimap draws them (top, bot)
 
 T = TypeVar("T")
 
@@ -60,6 +60,9 @@ class Lane(StrEnum):
     CLASH = "clash"
     MID = "mid"
     FARM = "farm"
+    # as the player's minimap draws them, while it is not known which of the two is the clash lane
+    TOP = "top"
+    BOT = "bot"
 
 
 class Pos(BaseModel):

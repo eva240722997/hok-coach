@@ -217,6 +217,32 @@ def cmd_map(args) -> int:
     return 0
 
 
+def cmd_state(args) -> int:
+    """Put what the readers wrote together into one game state a tick."""
+    from . import state
+
+    for meta in _resolve(args.ids, False):
+        try:
+            if args.at:
+                import json
+
+                s = state.at(state.build(meta.id, args.every), fetch.parse_time(args.at))
+                if s is None:
+                    print(f"{meta.id}: no state")
+                elif args.full:
+                    print(s.model_dump_json(exclude_defaults=True, exclude_none=True, indent=1))
+                else:
+                    print(json.dumps(state.brief(s), ensure_ascii=False, indent=1))
+                continue
+            out = state.run(meta.id, args.every)
+        except FileNotFoundError as e:
+            print(e)
+            return 1
+        events = ", ".join(f"{n} {k}" for k, n in sorted(out["events"].items())) or "no events"
+        print(f"{meta.id}: {out['states']} states {out['every_s']:g} s apart in {out['matches']} match(es), {out['bytes'] // 1024} KB -> {out['file']}; {events}")
+    return 0
+
+
 def cmd_subs(args) -> int:
     """Read the subtitles burned into a teaching video into transcript.json, or take its caption file."""
     if args.captions:
@@ -266,8 +292,8 @@ def cmd_text(args) -> int:
     except (OSError, ValueError) as e:
         print(f"failed: {e}")
         return 1
-    if args.show:
-        print(f"# {args.title or title}")
+    if args.show:  # the text alone on stdout, so that it can be saved to a file and trimmed
+        print(f"# {args.title or title}", file=sys.stderr)
         print(words)
         return 0
     try:
@@ -346,7 +372,7 @@ def cmd_playbook(args) -> int:
     out.write_text(text)
     for line in problems:
         print(line)
-    print(f"{out.relative_to(paths.ROOT)}: {n['chapters']} chapters, {n['points']} points, {n['cards']} cards from {n['videos']} videos, {n['left_out']} left out, {len(problems)} problem(s)")
+    print(f"{out.relative_to(paths.ROOT)}: {n['chapters']} chapters, {n['points']} points, {n['cards']} cards from {n['videos']} sources, {n['left_out']} left out, {len(problems)} problem(s)")
     return 1 if problems else 0
 
 
@@ -406,6 +432,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--all", action="store_true")
     p.add_argument("--redo", action="store_true", help="read the video again instead of using minimap.json")
     p.set_defaults(fn=cmd_map)
+
+    p = sub.add_parser("state", help="one game state a tick from what hud and map read (after both): state.jsonl")
+    p.add_argument("ids", nargs="+")
+    p.add_argument("--every", type=float, default=1.0, help="seconds of video between states (default 1)")
+    p.add_argument("--at", metavar="TIME", help="print the state at this game time (6:40) instead of writing the file, in a few lines")
+    p.add_argument("--full", action="store_true", help="with --at: every field, with confidence and age")
+    p.set_defaults(fn=cmd_state)
 
     p = sub.add_parser("subs", help="read a teaching video's burned-in subtitles into transcript.json")
     p.add_argument("ids", nargs="*")
