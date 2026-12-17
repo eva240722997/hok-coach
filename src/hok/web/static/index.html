@@ -37,11 +37,15 @@
   .mapbox { flex: 0 1 auto; min-width: 0; height: 100%; aspect-ratio: 1; position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
   .mapbox canvas { width: 100%; height: 100%; display: block; }
   .maplabel { position: absolute; left: 8px; top: 6px; font-size: 11px; color: var(--dim); }
+  .maplabel.dead { top: auto; bottom: 6px; right: 8px; font-size: 11px; line-height: 1.35; color: var(--text, #c9d3df); background: #10151dcc; padding: 2px 6px; border-radius: 6px; width: fit-content; }
+  .maplabel.dead:empty { display: none; }
+  .maplabel.dead .e { color: #f0625d; } .maplabel.dead .a { color: #45c486; }
   .stream { flex: 1; }
   .rows { flex: 1; overflow-y: auto; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; padding: 4px 0; }
   .row { display: flex; gap: 8px; padding: 1px 10px; cursor: pointer; border-left: 2px solid transparent; }
   .row:hover { background: var(--panel2); }
   .row.sent { border-left-color: var(--accent); background: #5aa9ff10; }
+  .row.span { border-left-color: #5aa9ff70; }
   .row .clk { color: var(--dim); flex: none; width: 36px; text-align: right; }
   .row .to { flex: none; color: var(--accent); width: 44px; font-family: -apple-system, "PingFang SC", sans-serif; font-size: 11px; }
   .row code { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: inherit; }
@@ -81,7 +85,7 @@
   <h1>HoK 教练<span>回放模式</span></h1>
   <label>对局 <select id="video"></select></label>
   <label>位置 <select id="role"></select></label>
-  <label>每隔 <select id="every"><option value="3">3 秒</option><option value="5" selected>5 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="30">30 秒</option></select> 问一次</label>
+  <label title="每次把上一次到这一次之间每一秒的战局都发给教练">每隔 <select id="every"><option value="3">3 秒</option><option value="5" selected>5 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="30">30 秒</option></select> 问一次，带上这几秒的全部战局</label>
   <label><input type="checkbox" id="coachOn" checked> 教练</label>
   <label><input type="checkbox" id="speakOn"> 朗读</label>
   <span class="spacer"></span>
@@ -93,7 +97,7 @@
   <section>
     <div class="stage">
       <video id="player" controls preload="metadata"></video>
-      <div class="mapbox"><canvas id="map" width="520" height="520"></canvas><div class="maplabel">读到的战局</div></div>
+      <div class="mapbox"><canvas id="map" width="520" height="520"></canvas><div class="maplabel">读到的战局</div><div class="maplabel dead" id="deadInfo"></div></div>
     </div>
     <div class="panel stream">
       <div class="panel-head"><h2>战局 JSON</h2><span id="streamInfo" class="dim">每秒一条，点一行展开</span><span class="spacer"></span><a id="promptLink" target="_blank" rel="noopener">教练这一刻读到的全文</a></div>
@@ -112,7 +116,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const clock = g => `${Math.floor(g / 60)}:${String(Math.floor(g % 60)).padStart(2, "0")}`;
 const URG = { now: "立刻", soon: "马上", info: "留意" };
 const MAX_ROWS = 400;
-const st = { status: null, videos: [], game: null, times: [], idx: -1, lastTick: null, busy: false, session: "", last: null,
+const st = { status: null, videos: [], game: null, times: [], idx: -1, lastTick: null, lastAsk: null, busy: false, session: "", last: null,
              stats: { calls: 0, quiet: 0, skipped: 0, latency: 0, answered: 0, cost: 0, read: 0, fresh: 0 } };
 const video = $("player");
 
@@ -164,8 +168,9 @@ async function loadVideo(keepTime) {
   const r = await fetch(`/api/videos/${id}/states` + (role ? `?role=${role}` : ""));
   if (!r.ok) { notice(esc((await r.json()).detail || "读不出这局的战局")); return; }
   st.game = await r.json();
+  if (v.deaths_read === false) notice(`这一局还没有读阵亡信息，教练分不清敌人是阵亡还是消失。运行：<code>uv run hok dead ${esc(id)} && uv run hok state ${esc(id)}</code>`);
   st.times = st.game.states.map(s => s.t);
-  st.idx = -1; st.lastTick = null; st.last = null; st.session = crypto.randomUUID();
+  st.idx = -1; st.lastTick = null; st.lastAsk = null; st.last = null; st.session = crypto.randomUUID();
   Object.keys(st.stats).forEach(k => st.stats[k] = 0);
   $("stream").innerHTML = ""; $("feed").innerHTML = "";
   setNow(null);
@@ -197,27 +202,31 @@ function loop() {
   const t = video.currentTime, i = indexAt(t);
   if (i !== st.idx) {
     if (i > st.idx && i - st.idx <= 6) { for (let k = st.idx + 1; k <= i; k++) pushRow(k); }
-    else { $("stream").innerHTML = ""; if (i >= 0) pushRow(i); st.lastTick = null; }  // a jump: start the stream again from here
+    else { $("stream").innerHTML = ""; if (i >= 0) pushRow(i); st.lastTick = null; st.lastAsk = null; }  // a jump: start the stream again from here
     st.idx = i;
     drawMap(i >= 0 ? st.game.states[i].s : null);
-    $("promptLink").href = `/api/coach/prompt?video_id=${st.game.id}&t=${t.toFixed(1)}&session=${st.session}` + ($("role").value ? `&role=${$("role").value}` : "");
+    $("promptLink").href = `/api/coach/prompt?video_id=${st.game.id}&t=${t.toFixed(1)}&session=${st.session}&span_s=${$("every").value}` + ($("role").value ? `&role=${$("role").value}` : "");
     if (st.last) $("now").classList.toggle("stale", i >= 0 && st.game.states[i].g - st.last.g > 20);
   }
   const every = Number($("every").value);
   if (i >= 0 && $("coachOn").checked && !video.paused && !video.ended && (st.lastTick === null || t - st.lastTick >= every || t < st.lastTick)) {
     if (st.busy) { if (st.lastTick !== null && t - st.lastTick >= 2 * every) { st.stats.skipped++; st.lastTick = t; showStats(); } }
-    else ask(i, t);
+    else ask(i, t, st.lastAsk !== null && t > st.lastAsk && t - st.lastAsk <= 60 ? t - st.lastAsk : every);  // everything since the last question, also across a skipped one
   }
 }
 
-async function ask(i, t) {
-  st.busy = true; st.lastTick = t;
+async function ask(i, t, span) {
+  st.busy = true; st.lastTick = t; st.lastAsk = t;
   const row = $("stream").querySelector(`[data-i="${i}"]`);
   if (row) { row.classList.add("sent"); row.querySelector(".to").textContent = "→ 教练"; }
+  for (let k = i - 1; k >= 0 && st.times[k] > t - span; k--) {  // the rows that go with it
+    const r = $("stream").querySelector(`[data-i="${k}"]`);
+    if (r && !r.classList.contains("sent")) { r.classList.add("span"); r.querySelector(".to").textContent = "┆"; }
+  }
   const session = st.session;
   let r;
   try {
-    r = await (await fetch("/api/coach/tick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, video_id: st.game.id, t, role: $("role").value || null }) })).json();
+    r = await (await fetch("/api/coach/tick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, video_id: st.game.id, t, role: $("role").value || null, span_s: span }) })).json();
   } catch (e) { r = { error: "page", message: "连不上本地服务（hok serve 还开着吗？）", g: st.game.states[i].g, clock: clock(st.game.states[i].g) }; }
   st.busy = false;
   if (session !== st.session) return;  // another game was loaded meanwhile
@@ -234,11 +243,12 @@ function show(r) {
     const s = st.stats, u = r.usage || {};
     s.answered++; s.latency += r.latency_s || 0; s.cost += r.cost_usd || 0; s.read += u.cache_read || 0; s.fresh += (u.input || 0) + (u.cache_write || 0);
     const meta = `${(r.latency_s || 0).toFixed(1)} 秒`;
+    const when = r.span && r.span.states > 1 ? `${r.span.from_clock}–${r.clock}` : r.clock;  // the stretch of the game the answer rests on
     if (r.speak) {
       s.calls++;
       const u_ = r.urgency === "now" ? "now_" : r.urgency;
       el.className = "item";
-      el.innerHTML = `<div class="head"><span class="clk">${esc(r.clock)}</span><span class="urg ${u_}">${URG[r.urgency] || ""}</span><span>${meta}</span></div><div class="text">${esc(r.call)}</div><div class="read">${esc(r.read)}</div>`;
+      el.innerHTML = `<div class="head"><span class="clk">${esc(when)}</span><span class="urg ${u_}">${URG[r.urgency] || ""}</span><span>${meta}</span></div><div class="text">${esc(r.call)}</div><div class="read">${esc(r.read)}</div>`;
       const cards = document.createElement("div"); cards.className = "cards";
       for (const c of r.cards || []) {
         const b = document.createElement("button"); b.className = "card-chip"; b.textContent = "依据：" + c.title; b.title = c.id;
@@ -259,7 +269,7 @@ function show(r) {
     } else {
       s.quiet++;
       el.className = "item quiet";
-      el.innerHTML = `<span class="head"><span class="clk">${esc(r.clock)}</span> 不提醒 · ${meta}</span> <span class="read">· ${esc(r.read)}</span>`;
+      el.innerHTML = `<span class="head"><span class="clk">${esc(when)}</span> 不提醒 · ${meta}</span> <span class="read">· ${esc(r.read)}</span>`;
     }
   }
   feed.prepend(el);
@@ -320,8 +330,17 @@ function drawMap(s) {
     g.globalAlpha = 1;
     if (old) { g.fillStyle = "#8592a5"; g.font = "12px sans-serif"; g.fillText(`${Math.round(h.unseen_s)}s`, x, y + 25); g.font = "bold 17px -apple-system, 'PingFang SC', sans-serif"; }
   }
+  for (const [h, color] of heroes) {  // back from the dead and not seen since: at his base
+    if (h.revived_s === undefined) continue;
+    const [x, y] = color === "#f0625d" ? P(0.93, 0.93) : P(0.07, 0.07);
+    g.globalAlpha = 0.6; g.beginPath(); g.arc(x, y, 15, 0, 7); g.fillStyle = color; g.fill(); g.setLineDash([5, 4]); g.lineWidth = 2; g.strokeStyle = "#0d1016"; g.stroke(); g.setLineDash([]);
+    g.fillStyle = "#0d1016"; g.fillText(h.hero.slice(0, 1), x, y + 1); g.globalAlpha = 1;
+  }
   g.fillStyle = "#8592a5"; g.font = "13px sans-serif"; g.textAlign = "right";
   g.fillText(`${s.game_time}  ${s.score.ally ?? "?"} : ${s.score.enemy ?? "?"}`, W - 10, 16);
+  const gone = (list, me) => [...(list || []).filter(h => h.dead), ...(me && me.alive === false ? [me] : [])].map(h => `${esc(h.hero)}${h.sure === false ? "?" : ""}${h.respawn_in_s !== undefined ? " " + Math.round(h.respawn_in_s) + "s" : ""}`);  // "?": one of that side is dead, which one is not sure
+  const theirs = gone(s.enemies), ours = gone(s.allies, s.me), n = s.alive_count;
+  $("deadInfo").innerHTML = !n ? "这局没有读阵亡信息" : `<b>${n.ally} 打 ${n.enemy}</b>` + (theirs.length ? ` · 敌方阵亡：<span class="e">${theirs.join("、")}</span>` : "") + (ours.length ? ` · 我方阵亡：<span class="a">${ours.join("、")}</span>` : "");
 }
 
 $("video").onchange = () => loadVideo();

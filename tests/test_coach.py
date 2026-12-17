@@ -32,7 +32,7 @@ def guide(monkeypatch, tmp_path):
 
 
 def brief(g: int, enemy_x: float) -> dict:
-    return {"game_time": A.clock(g), "score": {"ally": 1, "enemy": 0}, "me": {"hero": "澜", "pos": [0.3, 0.3], "zone": "own_side_bot"}, "allies": [{"hero": "瑶", "pos": [0.2, 0.2]}], "enemies": [{"hero": "李信", "pos": [enemy_x, 0.5], "zone": "mid_lane"}], "marker": f"state-of-{g}"}
+    return {"game_time": A.clock(g), "score": {"ally": 1, "enemy": 0}, "me": {"hero": "澜", "pos": [0.3, 0.3], "zone": "own_side_bot"}, "allies": [{"hero": "瑶", "pos": [0.2, 0.2]}], "enemies": [{"hero": "李信", "pos": [enemy_x, 0.5], "zone": "mid_lane"}], "last_minute": ["0:10 enemy kill"], "marker": f"state-of-{g}"}
 
 
 def game() -> A.Game:
@@ -48,19 +48,25 @@ def test_the_guide_is_one_line_a_point_and_leaves_out_other_heroes(guide):
     assert K.shown(index["a-01"]) == {"id": "a-01", "title": "标题a-01", "advice": "先清线再去河道", "quote": "大龙刷新前三十秒要先清线", "by": "teach_a", "link": ""}
 
 
-def test_the_coach_is_told_the_moment_and_before_never_after(guide):
+def test_the_coach_is_told_every_second_since_it_last_asked_never_after(guide):
     g = game()
     i = g.at(80.0)  # video second 80 is game second 60
     said = [A.Said(30.0, "去河道"), A.Said(59.0, "回来清线"), A.Said(75.0, "这句还没说")]
     text = A.turn(g, i, said)
-    assert "现在的战局（游戏时间 1:00）" in text and "state-of-60" in text
+    rows = [json.loads(x) for x in text.splitlines() if x.startswith("{")]
+    assert "游戏时间 0:56 到 1:00 每一秒的战局（5 行，最后一行是现在）" in text and [r["game_time"] for r in rows] == ["0:56", "0:57", "0:58", "0:59", "1:00"]
+    assert [r["enemies"][0]["pos"][0] for r in rows] == [0.556, 0.557, 0.558, 0.559, 0.56]  # each second in full, so the way a hero moves can be read
+    assert ["last_minute" in r for r in rows] == [False, False, False, False, True]  # the same list from row to row: once
     assert "state-of-61" not in text and "这句还没说" not in text
     assert "- 0:30 去河道" in text and "（上一句是 1 秒前说的）" in text
-    trail = json.loads(text.split("的位置：\n")[1].splitlines()[0])
-    assert trail == {"me": [[0.3, 0.3], [0.3, 0.3]], "enemies": {"李信": [[0.55, 0.5], [0.555, 0.5]]}}  # ten and five seconds before
     assert "玩家用澜（打野）" in text and "敌方：李信" in text
-    early = A.turn(g, g.at(23.0), [])
-    assert json.loads(early.split("的位置：\n")[1].splitlines()[0])["me"] == [None, None] and "最近两分钟没有" in early
+    since = lambda t: [json.loads(x)["game_time"] for x in A.turn(g, i, [], t).splitlines() if x.startswith("{")]  # noqa: E731
+    assert since(77.4) == ["0:58", "0:59", "1:00"] and since(80.0) == ["1:00"] and since(95.0) == ["1:00"]  # what came after the last question; never nothing, never the future
+    assert len(since(0.0)) == A.SPAN_MAX_S  # and no more than a minute of it
+    early = A.turn(g, g.at(21.0), [])
+    assert "（2 行，最后一行是现在）" in early and "最近两分钟没有" in early
+    two = A.Game("pov_00000000", "jungle", "澜", ["瑶"], ["李信"], [{"t": 20.0 + k, "g": float(k % 3), "m": str(k // 3), "s": brief(k % 3, 0.5)} for k in range(6)])
+    assert two.since(4, 0.0) == 3  # a state of an earlier match is not read with this one
     assert g.at(5.0) is None and g.at_game(60.4) == 60
 
 
@@ -83,7 +89,7 @@ def fake(answer: dict | None = None, stop: str = "end_turn", status: int = 200):
 def test_a_call_goes_out_cached_and_comes_back_checked(guide):
     client, sent = fake({"read": "下河道大怪快刷新", "speak": True, "call": "清完中线去下河道", "urgency": "soon", "cards": ["[a-01]", "a-01", "zz-99"]})
     said: list[A.Said] = [A.Said(100.0, "这句是之后说的")]
-    out = A.Coach(client, model="claude-opus-5-5").tick(game(), 80.0, said)
+    out = A.Coach(client, model="claude-opus-5-5").tick(game(), 80.4, said, span_s=3.0)
     request, body = sent[0]
     assert request.url.path == "/v1/messages" and A.FALLBACK_BETA in request.headers["anthropic-beta"]
     assert body["model"] == "claude-opus-5-5" and body["fallbacks"] == "default" and "thinking" not in body
@@ -91,6 +97,7 @@ def test_a_call_goes_out_cached_and_comes_back_checked(guide):
     (system,) = body["system"]
     assert system["cache_control"] == {"type": "ephemeral"} and system["text"].startswith("你是《王者荣耀》的实时教练") and system["text"].endswith(K.digest("jungle", "澜")[0])
     assert "state-of-60" in body["messages"][0]["content"] and "state-of-61" not in json.dumps(body, ensure_ascii=False)
+    assert "游戏时间 0:58 到 1:00 每一秒的战局（3 行" in body["messages"][0]["content"] and out["span"] == {"states": 3, "from_t": 78.0, "from_clock": "0:58"}  # the three seconds before 80.4
     assert (out["clock"], out["speak"], out["call"], out["urgency"]) == ("1:00", True, "清完中线去下河道", "soon")
     assert [c["id"] for c in out["cards"]] == ["a-01"] and out["unknown_cards"] == ["zz-99"]  # a card that is not in the guide is not shown as one
     assert out["usage"] == {"input": 400, "cache_read": 30000, "cache_write": 0, "output": 90} and out["cost_usd"] == round((400 * 4 + 90 * 20 + 30000 * 0.2) / 1e6, 5)
@@ -139,7 +146,8 @@ def test_a_gpt_model_is_asked_the_same_thing_through_its_own_sdk(guide):
     request, body = sent[0]
     assert request.url.path == "/v1/responses" and "instructions" not in body and body["store"] is False
     first, second = body["input"]  # the rules and guide lead as a message of their own: that is what the API caches
-    assert first == {"role": "developer", "content": A.RULES + K.digest("jungle", "澜")[0]} and second["role"] == "user" and "state-of-60" in second["content"]
+    assert first == {"role": "developer", "content": [{"type": "input_text", "text": A.RULES + K.digest("jungle", "澜")[0], "prompt_cache_breakpoint": {"mode": "explicit"}}]}
+    assert body["prompt_cache_options"] == {"mode": "explicit"} and second["role"] == "user" and "state-of-60" in second["content"]  # the cache ends with the guide: the states of the moment are not written to it
     assert body["reasoning"] == {"effort": "low"} and body["text"]["format"] == {"type": "json_schema", "name": "coach_call", "schema": A.ANSWER, "strict": True}
     assert (out["call"], out["urgency"], [c["id"] for c in out["cards"]], out["unknown_cards"]) == ("清完中线去下河道", "soon", ["a-03"], ["zz-99"])
     assert out["usage"] == {"input": 60, "cache_read": 36900, "cache_write": 1040, "output": 70}  # what was read from the cache and written to it is inside input_tokens

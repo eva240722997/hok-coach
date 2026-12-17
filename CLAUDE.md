@@ -18,14 +18,18 @@ order and which parts exist.
   else comes from `hok.hud.read.game_time`, never from video time.
 - `uv run hok map <id>` (after `hud`) reads towers, camps, buffs, river monsters
   and minion waves off the minimap into `minimap.json`.
-- `uv run hok state <id>` (after `hud` and `map`) fuses what they read into one
-  `GameState` a second (`state.jsonl`), each built only from readings up to its
-  own moment. It reads no picture itself.
+- `uv run hok dead <id>` (after `hud` and `map`) reads who is dead off the
+  portraits beside the minimap into `deaths.json`: without it an enemy who is
+  dead only counts as out of sight.
+- `uv run hok state <id>` (after `hud`, `map` and `dead`) fuses what they read
+  into one `GameState` a second (`state.jsonl`), each built only from readings
+  up to its own moment. It reads no picture itself.
 - `uv run hok serve` is the coach's page (`hok.web`, `hok.coach`): a recorded
   game plays, its state goes by, and every few seconds the model is asked for a
-  call with the states up to that second only. The rules and the role's guide
-  go first in the request and must stay byte-for-byte the same from call to
-  call (the API caches them); anything that changes goes in the user message.
+  call with the state of every second since it last asked, and nothing later.
+  The rules and the role's guide go first in the request and must stay
+  byte-for-byte the same from call to call (the API caches them); anything that
+  changes goes in the user message.
   The model is a GPT one by default (`OPENAI_API_KEY`), a Claude one with
   `--model claude-...`. A call to either spends the user's money: keep test
   runs to a few ticks, and say afterwards what they cost.
@@ -72,6 +76,10 @@ order and which parts exist.
 - Commentary videos are cut, sped up and frozen. Anything timed goes through
   `timeline.json` (`game_time`, and `timers.game_axis` for countdowns), never
   through differences of video time.
+- Panels cover parts of the HUD for seconds at a time (the big map, a
+  teleport's picture, the scoreboard). A reader of a HUD element says whether
+  the element is on screen, and what was read under a panel is not a reading:
+  the portraits of the dead "vanished" and teammates "died" under each one.
 - A tower's minimap icon is its health bar: it empties from the top as the
   tower loses health, and a drained icon is a standing tower. Only plain map
   is a fallen one.

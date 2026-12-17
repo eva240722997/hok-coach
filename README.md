@@ -163,17 +163,32 @@ uv run python -m hok.minimap.layers <id> --sheet 6 --seed 3   # check sheet of r
 uv run python -m hok.minimap.layers --score                   # score against the hand-checked sheets
 ```
 
+## Who is dead
+
+```sh
+uv run hok dead <id>           # after hok hud and hok map: deaths.json
+```
+
+An enemy who is not on the minimap is either out of sight or dead, and the two
+call for opposite things. The game draws which: beside the minimap, a dead
+enemy's portrait in a red ring with the seconds until he is back, and each
+teammate's portrait, grey while he is dead. `hok dead` finds the two rows in the
+video (players scale and move them) and reads them twice a second. How it was
+checked, and what it gets wrong, is in `docs/ARCHITECTURE.md` section 8.
+
 ## One game state a second
 
 ```sh
-uv run hok state <id>            # after hud and map: state.jsonl, one GameState a line
+uv run hok state <id>            # after hud, map and dead: state.jsonl, one GameState a line
 uv run hok state <id> --at 6:40  # the state at that game time, in a few lines; --full for every field
 ```
 
 The state at a moment holds only what was read at that moment or before: where
-each of the ten heroes is or was last seen and how long ago, towers, camps,
-river monsters, minion fronts, the score, the player's K/D/A, gold, respawn and
-cooldowns, and the events of the last minute.
+each of the ten heroes is or was last seen and how long ago, who is dead and
+for how many more seconds, towers, camps, river monsters, minion fronts, the
+score, the player's K/D/A, gold, respawn and cooldowns, and the events of the
+last minute. Without `deaths.json` the state is still built, and says of
+nobody but the player whether he is alive.
 
 ## The coach, on a recorded game
 
@@ -184,9 +199,9 @@ uv run hok coach <id> --at 6:40  # one call from the command line; --dry prints 
 
 The page plays a game that has a `state.jsonl`. Left: the video, a drawing of
 the state, and the state of each second as JSON. Right: the coach, asked every
-five seconds with the states up to that second and nothing later, answering
-with one short line or with silence, and naming the knowledge cards the line
-rests on. The model is `gpt-6.2-sol` and needs `OPENAI_API_KEY`; `--model
+five seconds with the state of every second since it last asked and nothing
+later, answering with one short line or with silence, and naming the knowledge
+cards the line rests on. The model is `gpt-6.2-sol` and needs `OPENAI_API_KEY`; `--model
 claude-opus-5-5` asks Claude instead and needs a Claude API sign-in (`ant auth
 login`, or `ANTHROPIC_API_KEY`). The state and the role's guide are sent as
 text, the video is not. With the default model a call takes 2 to 3 s and a

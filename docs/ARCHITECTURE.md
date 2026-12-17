@@ -406,6 +406,46 @@ clean map as the reference, and rules over time.
   window they happened in, `low_from`, camp and buff cleared and back, river
   monsters taken, wave starts per lane.
 
+*Who is dead (built: `hok.hud.deaths`, `uv run hok dead <id>`, output
+`deaths.json`).* An enemy who is not on the minimap is out of sight or dead,
+and the coach's call is the opposite in the two cases (the first version told
+the player not to start the river monster while three enemies were dead). The
+game draws which, beside the minimap: a row of the four teammates' portraits
+in blue rings, a dead one grey with a white number, and under it the dead
+enemies as grey portraits in red rings with red numbers, the seconds until
+each is back.
+
+- Both rows are found per video: players scale and move them (radius 22 to 25
+  px in the three games, the number under the centre by 0.6 to 1.0 radii).
+  The enemies' row is where red rings turn up most often right of the minimap;
+  the teammates' is the four blue rings above it.
+- The enemies' row is packed from the left in the order of return, so a
+  portrait has no fixed place. **The number of rings is the reading to trust**;
+  the number printed on a portrait is misread often enough (a first digit
+  dropped, the same wrong digit for seconds on end in a low-resolution video)
+  that it only settles which portrait came or went when it is clear, and a
+  video in which fewer than 0.7 of the portraits gave a number at all has its
+  countdowns ignored.
+- Which enemy a portrait is: the avatar identifier is unsure of a grey face
+  alone (0.26 to 0.41 for its first choice among five). So every frame of a
+  portrait is added up, set against what the identifier makes of any grey
+  portrait, and the dead are named together, no hero twice, with the minimap
+  as a second witness: who left the map as the portrait came up, and who has
+  been seen on it since. A name below 0.9 confidence goes to the coach marked
+  as not sure.
+- A teammate's place is fixed, but whose it is is not the loading screen's
+  order in every video: the four are dealt to the four places by the identifier
+  on forty frames of play.
+- **Panels are the hard part.** The big map and a teleport's picture sit on the
+  portraits; the scoreboard and the shop slide in under the teammates' row,
+  over the enemies', and dim the screen. Under each, portraits "vanished" and
+  teammates "died". A teammate's portrait is the same picture all game, dead or
+  alive, so the row counts as on screen only while most places still show
+  theirs (the upper part, where no number sits) and the screen is not dimmed;
+  otherwise the frame is no reading and the fusion holds what it knew.
+- The player's own death is not read here: it comes from the respawn timer
+  (`timers.json`).
+
 **Main view.** Health bars over units are rigid, regular shapes, far easier to
 detect than 140 heroes times their skins. Detect bars first, read level, health
 and mana from each, then attach the unit beneath. Hero identity comes from
@@ -443,6 +483,7 @@ announcer's fixed voice lines as a second source for events.
 | File | Content | Rate |
 |---|---|---|
 | `timeline.json` | Video time to game time, match boundaries, segment labels | per segment |
+| `deaths.json` | The portraits of the dead beside the minimap: rings, numbers, who each looks like, which teammates are grey, whether the row is on screen | 2 Hz |
 | `tracks.parquet` | Hero positions | 5-10 Hz |
 | `states.jsonl` | Full `GameState` | 1 Hz |
 | `events.jsonl` | Event log | per event |
@@ -607,8 +648,12 @@ of each second goes by as JSON (the short form of `state.jsonl`) under the
 video and a drawing of that state; on the right the coach speaks. Every five
 seconds of video (3 to 30, chosen in the page) the page asks the server for a
 call at that video time, and the server builds what the model is told from the
-states up to that time only: the state, where the player and the enemies were
-five and ten seconds before, and what the coach said in the last two minutes.
+states up to that time only: the state of every second since the page last
+asked, one line a second with the newest last (five lines at the default, at
+most sixty), and what the coach said in the last two minutes. The first
+version sent the one state of the moment with two earlier positions; the user
+asked for the whole stretch (2026-12-16), so that a movement or a reading that
+shows in one second only can be told from one that lasts.
 It is the live loop run on a recording, so the calls can be judged against
 what happened next, with no game client involved. `uv run hok coach <id> --at
 6:40` does one call from the command line; `--dry` prints what would be sent.
@@ -628,6 +673,12 @@ What the model is given, and what it answers:
   and the coach's own words, with the link to the second they were said.
 - It is told what the state does not hold (health, mana, levels, items, who
   killed whom) and that top and bot are the minimap's, not clash and farm.
+- It is told how to read the dead: a hero marked `dead` is not missing and is
+  left out of every count until he is back; `revived_s` is a hero back from the
+  dead and not seen since, setting out from his base; `alive_count` is how many
+  of each side are alive, and a second without it is a second in which the
+  portraits were not read. A name marked `sure: false` means one of that side
+  is dead for certain and which one is the weaker reading.
 
 Not built: rule triggers (every call goes through the model), retrieval finer
 than role and hero (the whole guide is sent each time), pro cases.
@@ -649,6 +700,14 @@ Measured on 2026-12-16 with real calls on the three games:
 | `gpt-6.1-terra`, low | 4.3 to 7.6 s (5.2 median) | about $0.0035 | about $0.7 | spoke 3 times |
 | `gpt-6-luna`, low | 1.2 to 5.2 s (1.9 median) | about $0.0006 | about $0.1 | spoke 6 times; named the river monster 暴君, which the state does not say |
 
+The table is for the first version, one state a call. With the five states of
+the default interval a call to `gpt-6.2-sol` is about $0.010 (2 500 to 2 700
+fresh input tokens beside 37 367 cached, 60 to 90 out) and takes 2.5 to 3.3 s:
+about $1.9 for a 16-minute game asked every 5 s. The rules and guide carry an
+explicit cache breakpoint (`prompt_cache_breakpoint` on the first message,
+`prompt_cache_options: {"mode": "explicit"}`), so the states of the moment
+are never written to the cache.
+
 The first call of a guide writes the cache: 3 to 13 s, and $0.04 to $0.10.
 The Claude path is checked against the SDK over a test transport only: no call
 has reached a Claude model. The costs are from the token counts of the answers
@@ -662,6 +721,13 @@ river pit made every model announce the river monster again and again, which
 is why the fusion now believes a countdown only once it ticks down with the
 clock (section 10, step 5). Whether the calls are good coaching is for the
 player to judge in the page: nobody has yet.
+
+The player's first look found the next fault: at 8:39 of the first game, with
+three enemies dead, the coach said to hold off the river monster, because the
+state knew dead enemies only as enemies out of sight. With the dead read
+(section 4, P3) the same stretch asked again (four calls, 8:24 to 8:39) reads
+"三打二" and calls the river monster at 8:24. One stretch of one game: it
+shows the reading reaches the model, not how often the calls are right.
 
 Review finds moments worth discussing by itself: deaths, lost objectives, long
 stretches away from where pros stand at that time, triggers that fired.
@@ -923,6 +989,54 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
   shows (米莱迪 for 米莱狄). Cards may put such a character right
   (`docs/CARDS.md`).
 
+- **Measured: who is dead** (2026-12-16, the three player-view games; no command
+  scores it yet, the checks were scripts run by hand).
+
+  The readings, a game each:
+
+  | | game 1 (1080p, global client) | game 2 (letterboxed, low resolution, Chinese client) | game 3 (letterboxed, global client) |
+  |---|---|---|---|
+  | Portraits not readable (a panel on them, or the screen dimmed) | 64 of 1766 frames | 104 of 1818 | 47 of 1841 |
+  | A number read on a dead enemy's portrait, share of the frames sampled, best of the four boxes tried | 1.00 | 0.55: countdowns not used | 0.88 |
+  | Enemy deaths followed, beside our kills on the scoreboard | 36, 36 | 21, 22 | 25, 23 (two extra in the last 8 s of the game) |
+  | Teammates' deaths followed, beside their kills less the player's own deaths | 11, 11 | 8, 8 | 18, 18 |
+  | Each teammate's deaths, beside the end screen | 6, 3, 1, 1: the same | no end screen in the video | 6, 3, 7, 2: the same |
+  | Each enemy's deaths, beside the end screen | 9, 8, 5, 8, 6 for 10, 7, 5, 8, 6 | no end screen | 5, 6, 7, 3, 4 for 6, 5, 6, 3, 3 |
+
+  These totals were watched while the tracker was being fixed, on these same
+  three games, so they show that it was fixed and are **not a score**: no game
+  the tracker has not seen has been run through it.
+
+  The names of dead enemies were checked once, after the fixes, on a sheet of
+  thirty deaths (ten a game, seed 1) looked at without the tracker's answers:
+  28 agree. For 22 the hero could be told by eye; for 8 (players' skins, small
+  grey faces) only that portraits looking alike got the same name and
+  different ones different names. Both misses are in the low-resolution game.
+  By the tracker's own confidence: 23 of 23 right at 0.9, 3 of 5 at 0.7, 2 of
+  2 at 0.5, which is why a name under 0.9 reaches the coach as not sure.
+
+  What broke on the way, each found by looking at frames:
+
+  - Teammates "died" for three seconds and enemies "came back" whenever the
+    player opened the big map or used a teleport: the panel sits on the
+    portraits. The scoreboard and shop do the same to the enemies' row while
+    leaving the teammates' row visible but dimmed.
+  - One death became three in the low-resolution game: its countdown was read
+    as the same wrong number for seconds, and the tracker ended the death when
+    that countdown ran out. A countdown is now believed only when most of the
+    readings agree on it, and not at all in a video that reads few of them.
+  - A dark portrait has no stable saturation; the colour left in it (largest
+    less smallest channel) separates a dead teammate from a live one by 4 to 1
+    where saturation gave 2 to 1 and flickered.
+  - The teammates' row was in the loading screen's order in two games and not
+    in the third.
+  - A hero with several forms (元流之子) is five classes to the identifier and
+    none under his own name.
+
+  Not checked: how close `respawn_in_s` is to the real wait; a game in which
+  four teammates are dead at once; broadcast and spectator layouts, which draw
+  the dead elsewhere.
+
 - **Rule violations as a free metric**: clock going backwards, kills
   decreasing, impossible jumps, banner and score disagreeing. Counted on every
   video with no labels needed; a rise means something broke.
@@ -960,7 +1074,7 @@ no such problem, and practice or custom matches are the place to try live mode.
 | 1 | Segment + register + clock | Every provided video has a correct `timeline.json`. Built for player-view videos, including cut, sped-up and frozen commentary videos and several matches in one video (section 8) |
 | 2 | Teaching distillation | First playbook for your role from your teaching videos. Built: subtitle reader and transcripts for the twenty teaching videos (`hok subs`), card format and its check (`docs/CARDS.md`, `hok cards`), cards for all twenty videos and a playbook for each of the four roles plus a general one (`hok playbook`). Cards and playbooks are local files (`kb/cards/`, `kb/playbook/`), not in the repository |
 | 3 | Minimap | Ten hero tracks, towers, camps, objectives per game. Started first at the user's request. Built: finding the minimap in a video, hero detection, team and identity, and the layers under the avatars (towers with health state, camps, buffs, river monsters, minion waves: `hok map`), each scored on checked real frames (section 8). Not built: tracking through stacks, broadcast layouts |
-| 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player; the ten heroes; the player's respawn times; cooldowns on the global client. **Stopped here by the user's decision (2026-12-16):** pop-up text, scoreboard details, shop and end screen are not built |
+| 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player; the ten heroes; the player's respawn times; cooldowns on the global client; who is dead and for how long, off the portraits beside the minimap (`hok dead`, added 2026-12-16 when the coach was seen taking dead enemies for missing ones). **Stopped here by the user's decision (2026-12-16):** pop-up text, scoreboard details, shop and end screen are not built |
 | 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. Built: `uv run hok state <id>` (`hok.state`) writes `state.jsonl`, one GameState a second, from `hud.json`, `minimap.json`, `timers.json` and the roster; `--at 6:40` prints one in a few lines. A state holds only what was read at its moment or before (an enemy off the map keeps its last place and the age of the sighting; a tower is down after five readings in a row, about 4 s after it fell; where the reader names one hero at two places the one beside its last place is taken, and a jump across the map counts once it is seen twice, which removed every there-and-back flicker in the three games and left 22, 87 and 34 jumps of a tracked hero to somewhere other than its base, unexplained; a countdown beside a camp or a pit counts once two readings fall by as much as the clock moved, after which the 24 countdowns believed in one game are the 24 of the reader's own summary, each within 2 s), except that the clock, score, K/D/A and gold are the readers' cleaned values and the game clock comes from a timeline fitted to the whole video. Checked against the readers' own outputs on the three games that have both readings: the kill events equal the final score and the player's own kills and deaths in all three (36-12, 22-10, 23-23), and the eleven tower falls of one game sit at the reader's own times. Not checked against hand-labelled frames. Lanes and pits are named as the minimap draws them (top, bot): the side, and so which is the clash lane, is not read. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |
 | 6 | Pro cases + review mode | Review report on one of your own games. Built ahead of it, at the user's request (2026-12-16): the coach in replay mode, section 7 |
 | 7 | Live | Spoken calls in a practice match |

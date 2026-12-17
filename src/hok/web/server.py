@@ -34,7 +34,7 @@ STATIC = Path(__file__).parent / "static"
 ID = re.compile(r"[a-z]+_[0-9a-f]{8}")
 NOT_GAMES = (VideoKind.TEACHING, VideoKind.ARTICLE)  # the knowledge base, not games to coach
 SESSIONS = 32  # how many pages' memories of what the coach said are kept
-NEEDS = (("hud.json", "hok hud"), ("minimap.json", "hok map"), (S.STORE, "hok state"))
+NEEDS = (("hud.json", "hok hud"), ("minimap.json", "hok map"), (S.STORE, "hok state"))  # deaths.json (`hok dead`) is not one: a layout without the portraits has none, and the game can still be watched
 
 
 class Tick(BaseModel):
@@ -42,6 +42,7 @@ class Tick(BaseModel):
     video_id: str
     t: float
     role: str | None = None
+    span_s: float = A.EVERY_S  # how far back the states the coach is given go: to the page's last question
 
 
 def create_app(coach: A.Coach | None = None) -> FastAPI:
@@ -95,6 +96,7 @@ def create_app(coach: A.Coach | None = None) -> FastAPI:
                     "hero": roster.get("me"),
                     "role": A.guess_role(meta.id, roster.get("me")),
                     "ready": not missing,
+                    "deaths_read": (folder / "deaths.json").exists(),  # without it the coach cannot tell a dead enemy from one out of sight
                     "todo": [f"uv run {cmd} {meta.id}" for cmd in missing],
                 }
             )
@@ -121,17 +123,17 @@ def create_app(coach: A.Coach | None = None) -> FastAPI:
             mine = said.setdefault(req.session, [])
             while len(said) > SESSIONS:
                 said.pop(next(iter(said)))
-        return coach.tick(g, req.t, mine)
+        return coach.tick(g, req.t, mine, req.span_s)
 
     @app.get("/api/coach/prompt", response_class=PlainTextResponse)
-    def prompt(video_id: str, t: float, role: str | None = None, session: str = ""):
+    def prompt(video_id: str, t: float, role: str | None = None, session: str = "", span_s: float = A.EVERY_S):
         """What the coach would send the model at video time `t`, to read."""
         g = game(video_id, role)
         i = g.at(t)
         if i is None:
             raise HTTPException(409, "no game on screen yet at that time")
-        fixed, now = coach.parts(g, i, [x for x in said.get(session, []) if x.g < g.states[i]["g"]])
-        return "\n".join([f"model: {coach.model}    effort: {coach.effort}", "", "======== 每次都变的部分（这一刻的战局） ========", "", now, "", "======== 不变的部分（规则和知识库，模型会缓存） ========", "", fixed])
+        fixed, now = coach.parts(g, i, [x for x in said.get(session, []) if x.g < g.states[i]["g"]], t - min(max(span_s, 1.0), A.SPAN_MAX_S))
+        return "\n".join([f"model: {coach.model}    effort: {coach.effort}", "", "======== 每次都变的部分（这几秒里每一秒的战局） ========", "", now, "", "======== 不变的部分（规则和知识库，模型会缓存） ========", "", fixed])
 
     return app
 

@@ -4,8 +4,13 @@
     uv run hok state <video_id> --at 6:40    # print the state at that game time
 
 It reads `hud.json` (clock, score, K/D/A, gold), `minimap.json` (heroes, towers, camps,
-river monsters, minion dots), `timers.json` (the player's respawns, cooldowns) and the
+river monsters, minion dots), `timers.json` (the player's respawns, cooldowns),
+`deaths.json` when there is one (the portraits of the dead beside the minimap) and the
 roster, and reads no picture itself.
+
+An enemy who is not on the minimap is either out of sight or dead, and the two call for
+opposite things. The game says which: `Roll` follows the portraits of the dead, so a dead
+hero is dead with the seconds to his return, and every other hero is alive.
 
 The state at a moment is built only from readings made at that moment or before it, the
 way a coach watching live would have it: a hero not on the minimap keeps the place it
@@ -21,9 +26,11 @@ which of top and bot is the clash lane depends on the side, which no reader repo
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
-from collections import Counter
+import statistics
+from collections import Counter, deque
 from pathlib import Path
 
 from . import library
@@ -64,6 +71,16 @@ JUMP = 0.15  # further than this from a sighting up to TRACK_S old is a jump: be
 CONFIRM = 0.08  # a second sighting this close to the first one after a jump confirms it
 COUNT_GAP_S = 4.0  # readings of a countdown this far apart are compared with each other
 COUNT_TOL_S = 1.0  # how far a countdown may be off the clock and still be the same countdown
+ROLL_HOLD = 2  # readings in a row (one second) before a portrait that came or went counts
+ROLL_LONG = 5  # readings before a portrait on which no number was ever read counts as a death
+ROLL_SURE = 4  # readings of one countdown that make it certain enough to end a death by
+SURE = 0.9  # a dead hero named with less confidence than this is passed on as not sure (the names checked by hand: all 23 at 0.9 right, 2 of the 7 below it wrong)
+ALIGN_S = 3.0  # the numbers must fit this many seconds better, for each place out of the row's order, before they overrule it
+NUMBERS_OK = 0.7  # a video in which the reader got a number off fewer of the dead enemies' portraits than this share reads them too badly to go by
+ROLL_TOL_S = 2.0  # how far a number on a portrait may be off its countdown and still be a reading of it
+BACK_S = 1.5  # a countdown this far past zero is over, whether or not its portrait was seen to go
+ON_MAP_AFTER = (2.0, 3)  # on the map this long after a portrait came up, this many times: the portrait is not his
+LEFT_MAP = ((3.0, 2.0), (8.0, 1.0), (20.0, 0.3))  # last on the map within this many seconds before a portrait came up: this much in favour of its being his
 
 
 def _obs(v, conf: float, age: float, src: str) -> Obs:
@@ -150,6 +167,199 @@ class Countdown:
             self.line, self.seen = (n, g), []
 
 
+class Down:
+    """One death the portraits show."""
+
+    def __init__(self, g: float, t: float, who: str | None = None, numbers: bool = True):
+        self.g, self.t = g, t  # first seen: game s, video s
+        self.numbers = numbers  # whether the numbers read on his portrait are to be used
+        self.who = who  # the hero: a teammate's by his place in the row, an enemy's worked out in `Roll.name`
+        self.conf = 0.9 if who else 0.0
+        self.frames = self.looks = 0
+        self.due: tuple[float, float, int] | None = None  # a countdown of his that ran out with his portrait still up: when (game s, video s), and the readings since of a later one
+        self.zeros: list[float] = []  # each reading of the number, as the game time at which it reaches zero
+        self.like: dict[str, float] = {}  # enemy -> sum of the log of the share the identifier gave him
+
+    def countdown(self) -> tuple[float | None, int]:
+        """The game time the readings put his return at, and how many of them say so.
+
+        Readings of one countdown share it. A number read without its first digit gives an
+        earlier moment, and such readings agree with each other too; so of the groups of
+        readings that hold a fair share of them, the latest is the countdown.
+        """
+        groups: list[list[float]] = []
+        for z in sorted(self.zeros):
+            if groups and z - groups[-1][0] <= ROLL_TOL_S:
+                groups[-1].append(z)
+            else:
+                groups.append([z])
+        most = max((len(x) for x in groups), default=0)
+        fair = [x for x in groups if len(x) >= max(2, 0.3 * most)]
+        return (statistics.median(fair[-1]), len(fair[-1])) if fair else (None, 0)
+
+    @property
+    def zero(self) -> float | None:
+        """The game time he is back, once it is sure: several readings agree on it, and they are at least half of all there are."""
+        zero, readings = self.countdown()
+        return zero if readings >= max(ROLL_SURE, 0.5 * len(self.zeros)) else None
+
+    def read(self, g: float, s: float | None, who: dict | None = None) -> None:
+        self.frames += 1
+        self.zeros = [z for z in ([*self.zeros, g + s] if s is not None and self.numbers else self.zeros) if z >= g - BACK_S][-40:]  # his portrait is up: no countdown of his has ended
+        for name, share in (who or {}).items():
+            self.like[name] = self.like.get(name, 0.0) + math.log(max(share, 0.02))
+        self.looks += bool(who)
+
+    def shown(self) -> bool:
+        """Whether this is a death to report: it has lasted a second and shown a number, or has lasted long enough without one."""
+        return self.frames >= ROLL_HOLD and (bool(self.zeros) or self.frames >= ROLL_LONG)
+
+
+class Roll:
+    """Who is dead, from the portraits beside the minimap: one frame of `deaths.json` at a time.
+
+    How many enemies are dead is the number of portraits in their row, and that is the
+    reading to trust: the numbers on them are misread now and then, and the grey faces are
+    hard to tell apart. So the deaths are kept as a list in the order of the row, and the
+    list changes only when the row has had more or fewer portraits for a second. A
+    portrait is not at a fixed place (the row is packed from the left in the order of
+    return), so which death came or went is settled by the numbers: each death keeps the
+    portrait whose countdown ends when its own does. Which enemy a death is: the dead are
+    named together, no hero twice, by what the identifier made of every frame of each
+    portrait, set against what it makes of any dead portrait, and by who left the map as
+    the portrait came up; a hero seen on the map since is not the one.
+
+    A teammate's portrait has a fixed place, and is grey while he is dead.
+    """
+
+    def __init__(self, enemies: list[str], allies: list[str], allies_sure: bool = True, numbers: bool = True):
+        self.enemies, self.allies = enemies, allies
+        self.numbers = numbers  # whether the reader read the numbers on the enemies' portraits well enough in this video to go by them
+        self.mates_conf = 0.9 if allies_sure else 0.4  # whose portrait each place holds was read off the portraits, or is the loading screen's order taken on trust
+        self.down: list[Down] = []  # dead enemies
+        self.mates: dict[int, Down] = {}  # place in the teammates' row -> his death
+        self.grey: dict[int, int] = {}  # place -> readings in a row its portrait has been grey (below zero: in colour)
+        self.back: dict[str, tuple[float, float]] = {}  # hero -> when his last death was over (game s, video s)
+        self.read_g: float | None = None  # game time of the last frame taken in
+        self.change = (0, 0, 0.0, 0.0)  # a number of portraits that differs from the number of deaths, for how many readings in a row, and since when (game s, video s)
+        self.usual: dict[str, float] = {}  # enemy -> sum of the log of his share over every dead portrait so far: what the identifier says of a grey face whoever it is
+        self.looks = 0
+
+    def _over(self, d: Down, g: float, t: float) -> None:
+        if d.who and d.shown():
+            at = min(g, d.zero) if d.zero is not None else g
+            self.back[d.who] = (at, t - (g - at))
+
+    def feed(self, f: dict, shown: bool, on_map: dict[str, list[float]]) -> None:
+        """Take in a frame. `shown`: the minimap, and so the portraits, are on screen. `on_map`: enemy -> video times he was lately seen on the map."""
+        g, t = f["g"], f["t"]
+        if not shown:  # a panel is over the portraits: a death whose countdown runs out meanwhile is over
+            for d in [d for d in self.down if d.zero is not None and g >= d.zero + BACK_S]:
+                self.down.remove(d)
+                self._over(d, g, t)
+            for j in [j for j, d in self.mates.items() if d.zero is not None and g >= d.zero + BACK_S]:
+                self._over(self.mates.pop(j), g, t)
+            return
+        self.read_g = g
+        rings = (f.get("enemy") or [])[: len(self.enemies)]
+        if len(rings) != len(self.down):  # more or fewer portraits than deaths: believed once it has lasted a second, and dated from when it began
+            self.change = (len(rings), self.change[1] + 1, *self.change[2:]) if self.change[0] == len(rings) and self.change[1] else (len(rings), 1, g, t)
+            if self.change[1] >= ROLL_HOLD:
+                self.align(rings, *self.change[2:])
+        if len(rings) == len(self.down):
+            self.change = (len(rings), 0, g, t)
+            for i, o in enumerate(rings):
+                d = self.down[i]
+                zero = d.zero
+                if d.due is None and zero is not None and g >= zero + BACK_S:
+                    d.due = (zero, t - (g - zero), 0)  # his countdown has run out, and a portrait is still in his place
+                elif d.due is not None and o.get("s") is not None and g + o["s"] >= d.due[0] + 2 * ROLL_TOL_S:
+                    d.due = (*d.due[:2], d.due[2] + 1)
+                    if d.due[2] >= ROLL_SURE:  # and it counts down to a later moment: the next to die took the place as he left it
+                        self._over(d, *d.due[:2])
+                        late = [z for z in d.zeros if z >= d.due[0] + 2 * ROLL_TOL_S]  # the readings since are of the new death
+                        d = self.down[i] = Down(*d.due[:2], numbers=self.numbers)
+                        d.zeros, d.frames = late, len(late)
+                d.read(g, o.get("s"), o.get("who"))
+                for name, share in (o.get("who") or {}).items():
+                    self.usual[name] = self.usual.get(name, 0.0) + math.log(max(share, 0.02))
+                self.looks += bool(o.get("who"))
+            self.name(on_map)
+        for j, o in enumerate((f.get("ally") or [])[: len(self.allies)]):
+            n = self.grey.get(j, 0)
+            self.grey[j] = n = (max(n, 0) + 1) if o.get("grey") else (min(n, 0) - 1)
+            d = self.mates.get(j)
+            zero = d.zero if d else None
+            sure = zero is not None
+            if d and (n <= -(ROLL_LONG if sure and g < zero - ROLL_TOL_S else ROLL_HOLD) or (sure and g >= zero + BACK_S)):
+                # in colour again (for longer, when his countdown says he is not back yet), or the countdown has run out
+                self._over(self.mates.pop(j), g, t)
+                d = None
+            if d is None and n >= ROLL_HOLD:
+                d = self.mates[j] = Down(g, t, self.allies[j])
+                d.conf = self.mates_conf
+            if d and o.get("grey"):
+                d.read(g, o.get("s"))
+
+    def align(self, rings: list[dict], g: float, t: float) -> None:
+        """Make the deaths match a row that has gained or lost portraits, keeping its order.
+
+        `self.down` is kept in the order of the row, which is the order of return. So the
+        portrait that goes is the first, and one that comes is the last, unless the numbers
+        say otherwise by a clear margin (a hero who dies with a shorter wait than one already
+        dead comes in before him): a death whose countdown is sure keeps the portrait that
+        counts down to the same moment.
+        """
+        now = self.read_g if self.read_g is not None else g  # `g` is when the row changed; the numbers on it were read now
+
+        def off(i: int, d: Down) -> float:
+            s, at = rings[i].get("s"), d.zero
+            return min(abs(now + s - at), 10.0) if s is not None and at is not None else 0.0
+
+        n, m = len(rings), len(self.down)
+        if n > m:  # which portraits are deaths already followed: the first m, by the order
+            keep = min(itertools.combinations(range(n), m), key=lambda keep: sum(off(i, d) for i, d in zip(keep, self.down)) + ALIGN_S * (sum(keep) - sum(range(m))))
+            old = dict(zip(keep, self.down))
+            self.down = [old.get(i) or Down(g, t, numbers=self.numbers) for i in range(n)]
+        else:  # which deaths still have a portrait: the last n, by the order
+            keep = min(itertools.combinations(range(m), n), key=lambda keep: sum(off(i, self.down[j]) for i, j in enumerate(keep)) + ALIGN_S * (sum(range(m - n, m)) - sum(keep)))
+            for j in set(range(m)) - set(keep):
+                self._over(self.down[j], g, t)
+            self.down = [self.down[j] for j in keep]
+
+    def name(self, on_map: dict[str, list[float]]) -> None:
+        """Say which enemy each death is, all of them together."""
+        named = [d for d in self.down if d.frames >= ROLL_HOLD][: len(self.enemies)]
+        if not named:
+            return
+
+        def fit(d: Down, hero: str) -> float:
+            # how much more this portrait looks like him than a dead portrait usually does
+            score = d.like.get(hero, 0.0) / d.looks - self.usual.get(hero, 0.0) / self.looks if d.looks else 0.0
+            times = on_map.get(hero) or []
+            if sum(at > d.t + ON_MAP_AFTER[0] for at in times) >= ON_MAP_AFTER[1]:
+                return score - 20.0
+            before = [at for at in times if at <= d.t + ON_MAP_AFTER[0]]
+            gap = d.t - max(before) if before else math.inf
+            return score + next((gain for within, gain in LEFT_MAP if gap <= within), 0.0)
+
+        table = [[fit(d, h) for h in self.enemies] for d in named]
+        best: dict[tuple[int, int], float] = {}  # (death, hero) -> the best total of any way of naming them all that pairs these two
+        for pick in itertools.permutations(range(len(self.enemies)), len(named)):
+            total = sum(table[i][h] for i, h in enumerate(pick))
+            for i, h in enumerate(pick):
+                best[i, h] = max(best.get((i, h), -math.inf), total)
+        for i, d in enumerate(named):
+            ranked = sorted(((best[i, h], h) for h in range(len(self.enemies))), reverse=True)
+            d.who = self.enemies[ranked[0][1]]
+            lead = ranked[0][0] - ranked[1][0] if len(ranked) > 1 else 9.0
+            d.conf = 0.9 if lead >= 1.5 else 0.7 if lead >= 0.5 else 0.5
+
+    def dead(self) -> dict[str, Down]:
+        """Hero -> his death, for each death worth reporting."""
+        return {d.who: d for d in [*self.down, *self.mates.values()] if d.who and d.shown()}
+
+
 class Fuser:
     """Carries what is known from tick to tick of one match."""
 
@@ -163,6 +373,8 @@ class Fuser:
         self.seen: dict[int, tuple[float, float, float, float]] = {}  # slot -> (video t, x, y, conf)
         self.pending: dict[int, tuple[float, float, float, float]] = {}  # a sighting far from the last one, waiting to be seen again
         self.missing: set[int] = set()
+        self.sightings: dict[int, deque[float]] = {}  # slot -> the video times of its last sightings on the map
+        self.roll: Roll | None = None  # who is dead, when the video has a deaths.json
         self.site: dict[str, tuple[str, float]] = {}  # last reading of a place and when
         self.run: dict[str, tuple[str, int, float]] = {}  # a place's current run of equal readings: value, length, start (game s)
         self.stable: dict[str, str] = {}  # the state a place has settled in
@@ -200,6 +412,7 @@ class Fuser:
                     continue
             self.pending.pop(slot, None)
             self.seen[slot] = (t, x, y, conf)
+            self.sightings.setdefault(slot, deque(maxlen=12)).append(t)
             if slot in self.missing:
                 self.missing.discard(slot)
                 self.event(EventType.ENEMY_SPOTTED, g, t, team=Team.ENEMY, actors=[slot], pos=self.pos(slot), sources=["minimap"])
@@ -243,6 +456,12 @@ class Fuser:
                 return
         self.event(EventType.KILL, g, t, team=team, actors=[actor] if actor is not None else [], victim=victim, sources=[source])
 
+    def portraits(self, f: dict) -> None:
+        """Take in one frame of deaths.json: who the game shows as dead."""
+        if self.roll is not None:
+            on_map = {hero: list(self.sightings.get(slot, ())) for (team, hero), slot in self.slots.items() if team is Team.ENEMY}
+            self.roll.feed(f | {"g": f["g"] % 1e5}, self.shown and f.get("on", True), on_map)  # read only while the minimap is up and nothing covers the portraits
+
     def hud_change(self, c: dict) -> None:
         """Take in one entry of hud.json's `changes`: a kill somewhere, or the player's own kill, death or assist."""
         g, t = c["game_s"], c["t"]
@@ -269,12 +488,25 @@ class Fuser:
         """The state at video time `t`, from what has been taken in so far."""
         g = clean["game_s"]
         heroes = []
+        dead = self.roll.dead() if self.roll else {}
+        rolled = self.roll is not None and self.roll.read_g is not None and 0 <= g - self.roll.read_g <= FRESH_S  # the portraits were read just now
+        back_for: dict[str, float] = {}
         for (team, hero), slot in sorted(self.slots.items(), key=lambda kv: kv[1]):
             h = HeroState(slot=slot, team=team, hero=hero, is_self=slot == self.me)
+            down = dead.get(hero) if slot != self.me else None
+            back = self.roll.back.get(hero) if self.roll else None
+            if down is not None:
+                h.alive = Obs(v=False, conf=down.conf, state=Vis.SEEN, age_s=round(max(0.0, g - down.g), 1), src="hud.portraits")
+                if down.zero is not None:
+                    h.respawn_in_s = Obs(v=round(max(0.0, down.zero - g), 1), conf=0.8, state=Vis.INFERRED, age_s=0, src="hud.portraits")
+            elif rolled and slot != self.me:
+                h.alive = Obs(v=True, conf=0.8, state=Vis.SEEN, age_s=round(g - self.roll.read_g, 1), src="hud.portraits")
+                if back and (slot not in self.seen or self.seen[slot][0] < back[1]) and 0 <= g - back[0] <= RECENT_S:
+                    back_for[str(slot)] = round(g - back[0], 1)  # back from the dead and not seen since: he set out from his base
             if slot in self.seen:
                 at, _, _, conf = self.seen[slot]
                 h.pos = _obs(self.pos(slot), conf, t - at, "minimap")
-                if team is Team.ENEMY and t - at >= MISSING_S and slot not in self.missing:
+                if team is Team.ENEMY and down is None and t - max(at, back[1] if back else at) >= MISSING_S and slot not in self.missing:
                     self.missing.add(slot)
                     self.event(EventType.ENEMY_MISSING, g, t, team=Team.ENEMY, actors=[slot], pos=self.pos(slot), detail={"unseen_s": round(t - at, 1)}, sources=["minimap"])
             if slot == self.me:
@@ -325,7 +557,12 @@ class Fuser:
                 )
             )
         derived: dict = {"minimap_shown": self.shown}
-        gone = [{"hero": hero, "unseen_s": round(t - self.seen[s][0], 1)} for (team, hero), s in self.slots.items() if s in self.missing]
+        gone = [{"hero": hero, "unseen_s": round(t - self.seen[s][0], 1)} for (team, hero), s in self.slots.items() if s in self.missing and hero not in dead]
+        if back_for:
+            derived["back_for_s"] = back_for
+        if rolled:
+            ours = sum(team is Team.ALLY for (team, hero) in self.slots if hero in dead) + (respawn is not None)
+            derived["alive_count"] = {"ally": 5 - ours, "enemy": 5 - sum(team is Team.ENEMY for (team, hero) in self.slots if hero in dead)}
         if gone:
             derived["enemies_missing"] = gone
         if low:
@@ -376,7 +613,9 @@ def fuse(video_id: str, every: float = 1.0) -> tuple[list[GameState], list[Event
     from .minimap.layers import SITES  # here: it loads the picture libraries
 
     folder = library.video_dir(video_id)
-    hud, mm, timers = _read(folder, "hud.json"), _read(folder, "minimap.json"), _read(folder, "timers.json")
+    hud, mm, timers, deaths = _read(folder, "hud.json"), _read(folder, "minimap.json"), _read(folder, "timers.json"), _read(folder, "deaths.json")
+    looks = sorted((deaths or {}).get("frames") or [], key=lambda f: f["t"])
+    d = 0
     if hud is None:
         raise FileNotFoundError(f"{video_id}: no hud.json; run `hok hud {video_id}` first")
     roster = (library.load(video_id).stages.get("roster") and library.load(video_id).stages["roster"].outputs) or {}
@@ -396,12 +635,19 @@ def fuse(video_id: str, every: float = 1.0) -> tuple[list[GameState], list[Event
             continue
         if m not in fusers:
             fusers[m] = Fuser(video_id, m, roster, sites, kinds)
+            if deaths:
+                read_share = max(((deaths.get("rows") or {}).get("found") or {}).get("number_read") or [1.0])
+                fusers[m].roll = Roll(deaths["enemies"], deaths["allies"], (deaths.get("allies_from") or {}).get("from") == "the portraits", read_share >= NUMBERS_OK)
         fu = fusers[m]
         t = f["t"]
         while i < len(frames) and frames[i]["t"] <= t:
             if frames[i].get("m") == m:
                 fu.minimap(frames[i])
             i += 1
+        while d < len(looks) and looks[d]["t"] <= t:  # after the minimap of the moment: it says whether the portraits are on screen
+            if int(looks[d]["g"] // 1e5) + 1 == m:
+                fu.portraits(looks[d])
+            d += 1
         while j < len(changes) and changes[j]["t"] <= t:
             if changes[j].get("match") == m:
                 fu.hud_change(changes[j])
@@ -422,6 +668,7 @@ def run(video_id: str, every: float = 1.0) -> dict:
             f.write(s.model_dump_json(exclude_defaults=True) + "\n")  # reads back as the same state: a field left out is at its default
     events = Counter(e.type.value for e in found)
     out = {"file": STORE, "states": len(states), "every_s": every, "matches": len({s.match_id for s in states}), "events": dict(events), "bytes": path.stat().st_size}
+    out["deaths_read"] = sum("alive_count" in s.derived for s in states)  # states that say who is dead: none when `hok dead` was not run
     library.mark_stage(library.load(video_id), "state", {"every": every}, out)
     return out
 
@@ -433,9 +680,19 @@ def _clock(g: float) -> str:
 def brief(s: GameState) -> dict:
     """The same state in a few lines, for a reader that pays for every word: what is known, and how old it is."""
 
+    back_for = s.derived.get("back_for_s") or {}
+
     def hero(h: HeroState) -> dict:
         d: dict = {"hero": h.hero}
-        if h.pos.v:
+        if h.alive.v is False and not h.is_self:  # dead: where he was last seen no longer says anything
+            d["dead"] = True
+            if h.respawn_in_s.v is not None:
+                d["respawn_in_s"] = h.respawn_in_s.v
+            if h.alive.conf < SURE:
+                d["sure"] = False  # that one of his side is dead is read off the row; that it is he is the weaker part
+        elif str(h.slot) in back_for:
+            d |= {"pos": None, "revived_s": back_for[str(h.slot)]}
+        elif h.pos.v:
             d["pos"] = [h.pos.v.x, h.pos.v.y]
             d["zone"] = h.pos.v.zone or area(h.pos.v.x, h.pos.v.y)
             if h.pos.state is not Vis.SEEN:
@@ -446,6 +703,8 @@ def brief(s: GameState) -> dict:
 
     me = next((h for h in s.heroes if h.is_self), None)
     out: dict = {"game_time": _clock(s.game_time_s.v or 0), "score": {"ally": s.score.ally_kills.v, "enemy": s.score.enemy_kills.v}}
+    if s.derived.get("alive_count"):
+        out["alive_count"] = s.derived["alive_count"]
     if me:
         out["me"] = hero(me) | {"kda": list(me.kda.v) if me.kda.v else None, "gold": me.gold.v, "alive": me.alive.v}
         if me.respawn_in_s.v is not None:

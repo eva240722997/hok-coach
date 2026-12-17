@@ -9,6 +9,9 @@ what it said in the last two minutes. It answers with one line to say, or with n
 It is given nothing from after the moment: a recording is coached the way a live game
 would be.
 
+Each call is given every state since the one before it, a line a second, so that it
+reads a stretch of the game and not one moment of it.
+
 What it knows about the game is the guide of the player's role (`coach.knowledge`), sent
 ahead of everything that changes so the model's prompt cache holds it from call to call.
 A call names the cards it rests on, and an id that is not in the guide is dropped.
@@ -38,7 +41,7 @@ OPENAI = ("gpt-", "chatgpt-", "o1", "o3", "o4")  # model names that go to OpenAI
 MAX_TOKENS = 2000  # the model's thinking counts toward it
 TIMEOUT_S = 30.0
 EVERY_S = 5.0
-TRAIL_S = (10.0, 5.0)  # how far back the places of the player and the enemies are also given
+SPAN_MAX_S = 60.0  # the longest stretch of states one call is given
 MEMORY_S = 120.0  # how far back the coach is told what it said
 MEMORY_N = 8
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -67,7 +70,7 @@ ANSWER = {
     "additionalProperties": False,
 }
 
-RULES = """你是《王者荣耀》的实时教练。玩家正在打一局游戏，你每隔几秒收到一份从他屏幕上读出来的战局（JSON），决定现在要不要提醒他一句。
+RULES = """你是《王者荣耀》的实时教练。玩家正在打一局游戏，你每隔几秒收到这几秒里每一秒的战局（从他屏幕上读出来的 JSON，一行一秒），决定现在要不要提醒他一句。
 
 # 怎么说
 
@@ -75,7 +78,7 @@ RULES = """你是《王者荣耀》的实时教练。玩家正在打一局游戏
 
 - 提醒是一句能立刻照做的话，不超过 20 个字，说做什么，不解释原因。原因写在 read 里，那是给他赛后看的。
 - 大多数时候不该开口。局面没有新变化，或者你刚说过同一件事，就 speak=false。平均十几二十秒一句是合适的密度：说得太密，玩家会开始无视你。
-- 值得开口的时候，是局面里出现了他该应对的变化：敌人消失了或者出现在附近、塔或野怪的状态变了、河道大怪快刷新了、兵线到了适合做某件事的位置。
+- 值得开口的时候，是局面里出现了他该应对的变化：敌人消失了或者出现在附近、有人阵亡或复活让双方人数变了、塔或野怪的状态变了、河道大怪快刷新了、兵线到了适合做某件事的位置。
 - "你之前的提醒"里已经说过的事，局面没变就不要再说。
 
 # 依据什么
@@ -100,6 +103,11 @@ RULES = """你是《王者荣耀》的实时教练。玩家正在打一局游戏
 - top 和 bot 只是小地图上的上下。哪条是对抗路、哪条是发育路，战局里没有写，要看我方谁在哪条路对线（射手和辅助一般在发育路，战士和坦克一般在对抗路）。暴君在发育路一侧的河道，主宰在对抗路一侧。看不出来的时候，就说"上路""下路""上河道""下河道"。
 - zone 是这个位置的名字。near_ally_mid_1 是我方中路一塔旁边（1 是外塔，2 是二塔，3 是高地塔，base 是水晶）；near_enemy_buff_top 是敌方靠上路一侧的 buff 旁边（camp 是小野怪，buff 是红蓝 buff 之一，分不清红蓝）；mid_lane 是在中路兵线上；own_side_top、enemy_side_bot 是某一方半场靠上或靠下的一侧（野区或线旁）；river_top、river_bot 是河道的上半和下半。
 - unseen_s：这个英雄已经这么多秒没在小地图上出现了，pos 是最后看见他的地方。没有 unseen_s 就是现在看得见。pos 是 null 表示这局还没见过他。
+- dead 为 true：这个英雄阵亡了（游戏自己在小地图旁边的头像栏里显示的），respawn_in_s 是还有几秒复活，数字没读出来时没有这一项。阵亡的英雄不在地图上，他不是"消失"，也不是"位置不明"：数双方人数、判断某个敌人会不会来的时候，要把他去掉，直到他复活。
+- dead 的英雄带 sure: false：那一方有一个人阵亡是确定的（人数是准的），但是不是这个英雄没有把握（阵亡头像是灰的，认不太准）。这时候按人数说话，不要把话建立在"偏偏是他死了"上。
+- revived_s：这个英雄复活了这么多秒，之后还没在小地图上出现过。他是从自己的基地出发的。
+- 有 unseen_s、没有 dead 的敌人，才是活着但看不见的。
+- alive_count 是双方现在活着的人数（一局是五打五）。某一行没有 alive_count，是那一秒没读到头像栏（被大地图、传送画面之类挡住了，或者这一局根本没读阵亡信息）：按最近有 alive_count 的那一行来看；这几秒里一行都没有，别人是死是活就是不知道，不要猜。
 - me 是玩家自己。gold 是手上没花的金币，kda 是 [击杀, 死亡, 助攻]。alive 为 false 时 respawn_in_s 是还有几秒复活。
 - towers_down 是已经倒了的塔，towers_low 是血量低的塔。
 - camps_up 是现在在场的野怪；camps_back_in_s 是小地图上显示了刷新倒计时的野怪，还有几秒刷新。没列出来的野怪是被打掉了，或者看不清。
@@ -109,7 +117,14 @@ RULES = """你是《王者荣耀》的实时教练。玩家正在打一局游戏
 - last_minute 是最近一分钟发生的事，带游戏时间。
 - minimap_shown 为 false 时小地图被挡住了（回城界面、阵亡画面、计分板），位置都是旧的。
 
-"前 10 秒、前 5 秒的位置"能看出玩家和敌人在往哪边走。
+# 这几秒怎么看
+
+每次给你的是上一次到现在这段时间里每一秒的战局，一行一秒，从早到晚，最后一行是现在。
+
+- 把几行连起来看：玩家和每个敌人在往哪边走、谁刚消失谁刚出现、兵线在往哪边推、倒计时走到了哪。
+- 提醒针对的是现在，也就是最后一行。前面几行用来看趋势，不要去提醒几秒前已经过去的事。
+- 某个读数只在一行里出现、前后几行都对不上（比如一个英雄的位置跳到很远又跳回来），多半是读错了，不要据此提醒。
+- last_minute 只写在最后一行。
 
 # 回答
 
@@ -172,6 +187,13 @@ class Game:
         i = bisect.bisect_right(self.times, t) - 1
         return i if i >= 0 else None
 
+    def since(self, i: int, t: float) -> int:
+        """The first state after video time `t` that is read together with state `i`: of the same match, and no more than `SPAN_MAX_S` of them."""
+        j = min(i, max(bisect.bisect_right(self.times, t), bisect.bisect_right(self.times, self.times[i] - SPAN_MAX_S)))
+        while self.states[j]["m"] != self.states[i]["m"]:
+            j += 1
+        return j
+
     def at_game(self, g: float) -> int | None:
         """The last state at or before game time `g` (of the first match that reaches it)."""
         got = [i for i, x in enumerate(self.states) if x["g"] <= g and x["m"] == self.states[0]["m"]]
@@ -208,25 +230,11 @@ def load(video_id: str, role: str | None = None) -> Game:
     return Game(video_id, role or guess_role(video_id, hero), hero, [h["hero"] for h in first["allies"]], [h["hero"] for h in first["enemies"]], states)
 
 
-def _trail(game: Game, i: int) -> dict:
-    """Where the player and each enemy were `TRAIL_S` before state `i`, oldest first: null where not yet known."""
-    now = game.states[i]
-
-    def earlier(back: float) -> dict | None:
-        j = game.at(now["t"] - back)
-        return game.states[j]["s"] if j is not None and game.states[j]["m"] == now["m"] else None
-
-    past = [earlier(b) for b in TRAIL_S]
-    return {
-        "me": [(p.get("me") or {}).get("pos") if p else None for p in past],
-        "enemies": {name: [next((h.get("pos") for h in p["enemies"] if h["hero"] == name), None) if p else None for p in past] for name in game.enemies},
-    }
-
-
-def turn(game: Game, i: int, said: list[Said]) -> str:
-    """What the coach is told at state `i`: the match, what it said lately, and the state. Nothing from later."""
+def turn(game: Game, i: int, said: list[Said], since_t: float | None = None) -> str:
+    """What the coach is told at state `i`: the match, what it said lately, and every state after video time `since_t` up to this one (by default the last `EVERY_S`). Nothing from later."""
     now = game.states[i]
     g = now["g"]
+    first = game.since(i, now["t"] - EVERY_S if since_t is None else since_t)
     role = K.ROLE_NAME.get(game.role or "", "位置未知")
     lines = [f"对局：玩家用{game.hero or '未知英雄'}（{role}）。我方：{'、'.join([*game.allies, game.hero or ''])}。敌方：{'、'.join(game.enemies)}。", ""]
     lately = [x for x in said if g - MEMORY_S <= x.g < g][-MEMORY_N:]
@@ -234,8 +242,10 @@ def turn(game: Game, i: int, said: list[Said]) -> str:
         lines += ["你之前的提醒："] + [f"- {clock(x.g)} {x.call}" for x in lately] + [f"（上一句是 {g - lately[-1].g:.0f} 秒前说的）", ""]
     else:
         lines += ["你之前的提醒：最近两分钟没有。", ""]
-    lines += [f"前 {TRAIL_S[0]:.0f} 秒、前 {TRAIL_S[1]:.0f} 秒的位置：", json.dumps(_trail(game, i), ensure_ascii=False), ""]
-    lines += [f"现在的战局（游戏时间 {clock(g)}）：", json.dumps(now["s"], ensure_ascii=False)]
+    lines.append(f"游戏时间 {clock(game.states[first]['g'])} 到 {clock(g)} 每一秒的战局（{i - first + 1} 行，最后一行是现在）：")
+    for k in range(first, i + 1):  # the events of the last minute are the same list from row to row: once, on the last
+        row = game.states[k]["s"]
+        lines.append(json.dumps(row if k == i else {a: b for a, b in row.items() if a != "last_minute"}, ensure_ascii=False, separators=(",", ":")))
     return "\n".join(lines)
 
 
@@ -260,19 +270,20 @@ class Coach:
                 self.client = anthropic.Anthropic(timeout=TIMEOUT_S, max_retries=1)  # the environment, or `ant auth login`
         return self.client
 
-    def parts(self, game: Game, i: int, said: list[Said]) -> tuple[str, str]:
-        """What the model is told at state `i`: the rules and the guide, the same all game, then the moment."""
+    def parts(self, game: Game, i: int, said: list[Said], since_t: float | None = None) -> tuple[str, str]:
+        """What the model is told at state `i`: the rules and the guide, the same all game, then the states since video time `since_t`."""
         guide, _ = K.digest(game.role or K.GENERAL, game.hero)
-        return RULES + guide, turn(game, i, said)
+        return RULES + guide, turn(game, i, said, since_t)
 
-    def request(self, game: Game, i: int, said: list[Said]) -> dict:
+    def request(self, game: Game, i: int, said: list[Said], since_t: float | None = None) -> dict:
         """The call to the model for state `i`, as its SDK takes it. What never changes within a game comes first."""
-        fixed, now = self.parts(game, i, said)
+        fixed, now = self.parts(game, i, said, since_t)
         if self.provider == "openai":
             return {
                 "model": self.model,
                 # the rules and guide as the first message, not as `instructions`: from GPT-6.2 on those are put after the input, where nothing is cached
-                "input": [{"role": "developer", "content": fixed}, {"role": "user", "content": now}],
+                "input": [{"role": "developer", "content": [{"type": "input_text", "text": fixed, "prompt_cache_breakpoint": {"mode": "explicit"}}]}, {"role": "user", "content": now}],
+                "prompt_cache_options": {"mode": "explicit"},  # the cache ends with the guide: the states of the moment are never asked for again, so they are not written to it
                 "reasoning": {"effort": self.effort},
                 "text": {"format": {"type": "json_schema", "name": "coach_call", "schema": ANSWER, "strict": True}},
                 "max_output_tokens": MAX_TOKENS,
@@ -307,17 +318,19 @@ class Coach:
         text = next((b.text for b in resp.content if b.type == "text"), "")
         return {"text": text, "model": resp.model, "usage": usage, "stopped": resp.stop_reason if resp.stop_reason in ("refusal", "max_tokens") else None}
 
-    def tick(self, game: Game, t: float, said: list[Said]) -> dict:
-        """What the coach says at video time `t`. `said` gains the call when there is one."""
+    def tick(self, game: Game, t: float, said: list[Said], span_s: float = EVERY_S) -> dict:
+        """What the coach says at video time `t`, from every state of the `span_s` before it. `said` gains the call when there is one."""
         i = game.at(t)
         if i is None:
             return {"t": t, "error": "no_state", "message": "这一刻视频里还没有对局"}
         now = game.states[i]
-        out: dict = {"t": now["t"], "g": now["g"], "clock": clock(now["g"]), "model": self.model}
+        since_t = t - min(max(span_s, 1.0), SPAN_MAX_S)
+        first = game.states[game.since(i, since_t)]
+        out: dict = {"t": now["t"], "g": now["g"], "clock": clock(now["g"]), "model": self.model, "span": {"states": i - game.since(i, since_t) + 1, "from_t": first["t"], "from_clock": clock(first["g"])}}
         said[:] = [x for x in said if x.g < now["g"]]  # after a jump back, what was said later was not said yet
         started = time.monotonic()
         try:
-            got = self._send(self.request(game, i, said))
+            got = self._send(self.request(game, i, said, since_t))
         except Exception as e:  # noqa: BLE001  every failure becomes a line in the coach's column, never a dead page
             return out | _failure(e, self.model) | {"latency_s": round(time.monotonic() - started, 2)}
         out["latency_s"] = round(time.monotonic() - started, 2)

@@ -217,6 +217,18 @@ def cmd_map(args) -> int:
     return 0
 
 
+def cmd_dead(args) -> int:
+    """Read who is dead off the portraits beside the minimap."""
+    from .hud import deaths  # here: it loads the avatar and digit models
+
+    for meta in _resolve(args.ids, args.all):
+        out = deaths.run(meta.id)
+        if out:
+            n = [len(f["enemy"]) for f in out["frames"]]
+            print(f"{meta.id}: {len(n)} frames, a dead enemy shown in {sum(k > 0 for k in n)}, at most {max(n, default=0)} at once; teammates' portraits in the order {'、'.join(out['allies'])} (from {out['allies_from']['from']}) -> {deaths.STORE}")
+    return 0
+
+
 def cmd_coach(args) -> int:
     """What the coach says at one moment of a recorded game, or what it would be sent."""
     import json
@@ -235,11 +247,11 @@ def cmd_coach(args) -> int:
             return 1
         coach = agent.Coach(model=args.model, effort=args.effort)
         if args.dry:
-            fixed, now = coach.parts(game, i, [])
+            fixed, now = coach.parts(game, i, [], game.states[i]["t"] - args.span)
             print(f"model {coach.model}, effort {coach.effort}; rules and guide: {len(fixed)} characters (role {game.role or 'not known'}, hero {game.hero})\n")
             print(now)
             continue
-        out = coach.tick(game, game.states[i]["t"], [])
+        out = coach.tick(game, game.states[i]["t"], [], args.span)
         print(json.dumps(out, ensure_ascii=False, indent=1))
         if out.get("error"):
             return 1
@@ -281,6 +293,10 @@ def cmd_state(args) -> int:
             return 1
         events = ", ".join(f"{n} {k}" for k, n in sorted(out["events"].items())) or "no events"
         print(f"{meta.id}: {out['states']} states {out['every_s']:g} s apart in {out['matches']} match(es), {out['bytes'] // 1024} KB -> {out['file']}; {events}")
+        if not out["deaths_read"]:
+            print(f"   no state says who is dead: the portraits beside the minimap were not read. Run `uv run hok dead {meta.id}` and this again, or an enemy who is dead only counts as out of sight.")
+        else:
+            print(f"   who is dead is known in {out['deaths_read']} of the states (the rest: the minimap was not up, or something covered the portraits)")
     return 0
 
 
@@ -474,7 +490,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--redo", action="store_true", help="read the video again instead of using minimap.json")
     p.set_defaults(fn=cmd_map)
 
-    p = sub.add_parser("state", help="one game state a tick from what hud and map read (after both): state.jsonl")
+    p = sub.add_parser("dead", help="read who is dead, and for how long, off the portraits beside the minimap (after hud and map)")
+    p.add_argument("ids", nargs="*", help="video ids or unique prefixes")
+    p.add_argument("--all", action="store_true", help="every pov video")
+    p.set_defaults(fn=cmd_dead)
+
+    p = sub.add_parser("state", help="one game state a tick from what hud, map and dead read (after them): state.jsonl")
     p.add_argument("ids", nargs="+")
     p.add_argument("--every", type=float, default=1.0, help="seconds of video between states (default 1)")
     p.add_argument("--at", metavar="TIME", help="print the state at this game time (6:40) instead of writing the file, in a few lines")
@@ -491,6 +512,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--at", metavar="TIME", required=True, help="game time, such as 6:40")
             p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam"], help="the player's role, when the video is not tagged with one")
             p.add_argument("--dry", action="store_true", help="print what the model would be sent, and do not call it")
+            p.add_argument("--span", type=float, default=5.0, metavar="S", help="the model is given every state of this many seconds up to the moment (default 5)")
         else:
             p.add_argument("--port", type=int, default=8791)
             p.add_argument("--open", action="store_true", help="open the page in the browser")
