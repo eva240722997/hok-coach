@@ -105,3 +105,21 @@ def test_each_page_has_its_own_memory_of_what_the_coach_said(site):
     assert coach.modes == ["coach", "coach", "coach", "coach", "gold", "coach"]
     read = client.get("/api/coach/prompt", params={"video_id": "pov_aaaaaaaa", "t": 35.0, "session": "none", "mode": "gold"}).text
     assert "模式 gold" in read and "mode: 极速刷钱" in read
+
+
+def test_a_port_is_taken_while_something_listens_on_it_and_free_the_moment_it_stops():
+    import socket
+
+    from hok.web import server
+
+    with socket.socket() as held:
+        held.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        port = held.getsockname()[1]
+        with socket.create_connection(("127.0.0.1", port)) as client:
+            conn, _ = held.accept()
+            assert not server.port_free(port)
+            conn.close()  # the server closes first, as it does when it is stopped: its end of the connection lingers
+            client.recv(1)
+    assert server.port_free(port)  # a restart straight after a stop was refused before

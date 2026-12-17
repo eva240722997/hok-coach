@@ -144,9 +144,11 @@ PORT = 8791
 
 
 def port_free(port: int) -> bool:
+    """Whether the server could listen on `port` now. Asked the way the server asks (address reuse on): a port whose last listener has just stopped is free, though its closed connections linger for a while."""
     import socket
 
     with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", port))
         except OSError:
