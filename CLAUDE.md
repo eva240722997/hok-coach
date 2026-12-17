@@ -43,9 +43,13 @@ order and which parts exist.
   The rules and the role's guide go first in the request and must stay
   byte-for-byte the same from call to call (the API caches them); anything that
   changes goes in the user message.
-  The model is a GPT one by default (`OPENAI_API_KEY`), a Claude one with
-  `--model claude-...`. A call to either spends the user's money: keep test
-  runs to a few ticks, and say afterwards what they cost.
+  The model is a GPT one by default (`OPENAI_API_KEY`); the page's menu and
+  `--model` also take `deepseek-flash` (`DEEPSEEK_API_KEY`) and the Claude
+  ones. A provider is given its own key only, never another's. A model for
+  the menu goes in `agent.OFFERED` with its list price in `agent.PRICE`, read
+  off the provider's own page on the day, not remembered. A call to any of
+  them spends the user's money: keep test runs to a few ticks, and say
+  afterwards what they cost.
 - Teaching videos are the knowledge base, not test material for the readers:
   `uv run hok subs <id>` reads the burned-in subtitles into `transcript.json`,
   `uv run hok script <id>` prints it, cards are written from it by the rules in

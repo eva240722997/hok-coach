@@ -14,9 +14,10 @@ from test_state import ROSTER, clean, frame, hero
 class Quiet:
     """A coach that answers from here and keeps what it was asked."""
 
-    model, effort = "test-model", "low"
+    effort = "low"
 
-    def __init__(self):
+    def __init__(self, model: str = "test-model"):
+        self.model = model
         self.asked = []
         self.spans = []
         self.modes = []
@@ -56,7 +57,10 @@ def site(tmp_path, monkeypatch):
     add("pov_bbbbbbbb", VideoKind.PRO_POV, False)
     add("teach_cccccccc", VideoKind.TEACHING, False)
     coach = Quiet()
-    return TestClient(server.create_app(coach)), coach
+    return TestClient(server.create_app(coach, make=lambda model: made.setdefault(model, Quiet(model)))), coach
+
+
+made: dict[str, Quiet] = {}  # the coaches the page made for other models of its menu
 
 
 def test_the_page_lists_games_and_says_what_an_unready_one_needs(site):
@@ -105,6 +109,25 @@ def test_each_page_has_its_own_memory_of_what_the_coach_said(site):
     assert coach.modes == ["coach", "coach", "coach", "coach", "gold", "coach"]
     read = client.get("/api/coach/prompt", params={"video_id": "pov_aaaaaaaa", "t": 35.0, "session": "none", "mode": "gold"}).text
     assert "模式 gold" in read and "mode: 极速刷钱" in read
+
+
+def test_the_page_chooses_the_model_from_a_menu_and_each_model_has_its_own_coach(site, monkeypatch):
+    client, coach = site
+    made.clear()
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "x")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    models = client.get("/api/coach/status").json()["models"]
+    assert [m["id"] for m in models] == [*A.OFFERED, "test-model"]  # the menu, and the model the server was started with
+    by = {m["id"]: m for m in models}
+    assert (by["deepseek-flash"]["by"], by["deepseek-flash"]["signed_in"]) == ("DeepSeek", True)
+    assert not by["gpt-6.2-sol"]["signed_in"] and "OPENAI_API_KEY" in by["gpt-6.2-sol"]["sign_in"]
+    ask = lambda t, **kw: client.post("/api/coach/tick", json={"session": "one", "video_id": "pov_aaaaaaaa", "t": t, **kw})  # noqa: E731
+    assert ask(33.0).json()["call"] == "第1句" and ask(34.0, model="deepseek-flash").json()["call"] == "第1句"  # the first call of each coach
+    assert len(coach.asked) == 1 and list(made) == ["deepseek-flash"] and [x.call for x in made["deepseek-flash"].asked[0][3]] == ["第1句"]  # the other model is told what was said in this game so far
+    assert ask(35.0, model="deepseek-flash").json()["call"] == "第2句" and len(made) == 1  # one coach a model
+    assert ask(36.0, model="gpt-9-nobody").status_code == 422  # only the menu's models: the name goes into a paid call
+    read = client.get("/api/coach/prompt", params={"video_id": "pov_aaaaaaaa", "t": 35.0, "model": "deepseek-flash"}).text
+    assert read.startswith("model: deepseek-flash    effort: low")
 
 
 def test_a_port_is_taken_while_something_listens_on_it_and_free_the_moment_it_stops():

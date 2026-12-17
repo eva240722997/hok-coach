@@ -822,6 +822,36 @@ on the model Anthropic recommends (`fallbacks: "default"`). Both are told the
 same thing and held to the same answer. What goes out is text only, the state
 and the guide, and OpenAI is asked not to keep the call (`store: false`).
 
+DeepSeek's `deepseek-flash` was added on 2026-12-17 at the user's request, and
+the page's model label became a menu (`agent.OFFERED`): the server keeps one
+coach a model, a tick names its model, and what was said in a game is the
+session's, so another model picks the game up where the last one left it.
+DeepSeek's API takes the OpenAI SDK's chat calls at `https://api.deepseek.com`,
+and differs from the other two in four ways the coach has to know:
+
+- It takes no schema for the answer, only `response_format: json_object`. The
+  answer's fields are written out at the end of the fixed part of the request
+  (`agent.shape()`, built from the same `ANSWER` the others are held to), and
+  a field it leaves out is read as empty. An answer that is not JSON comes back
+  as spaces and is reported as unreadable.
+- It caches the start of a request it has seen before by itself, with no
+  breakpoint to set and no charge for writing; `usage.prompt_cache_hit_tokens`
+  says how much was read. The rule that the fixed part stays byte-for-byte the
+  same is what makes it hit.
+- Its price doubles in its peak hours (01:00 to 04:00 and 06:00 to 10:00 UTC,
+  Monday to Friday; `agent.PEAK`), so the estimate beside a call goes by the
+  time of the call. Chinese public holidays are off-peak all day and are not
+  known to the coach: the estimate runs high on them.
+- The OpenAI SDK reaches for `OPENAI_API_KEY` when it is given no key. The
+  coach gives DeepSeek's client `DEEPSEEK_API_KEY` or nothing: without it the
+  call is refused here (`NoSignIn`) and OpenAI's key never goes to DeepSeek.
+
+By its list price (read 2026-12-17: $0.15 in, $0.60 out, $0.003 for cached
+input, per million tokens off-peak) a call in the 极速刷钱 mode would be about
+$0.001 against $0.012 for `gpt-6.2-sol`. That is arithmetic on the other
+model's token counts: no call to DeepSeek has been made, so its speed, how
+much it thinks at low effort and what it says are not known yet.
+
 Measured on 2026-12-16 with real calls on the three games:
 
 | Model, effort | A call, guide cached | A call costs | A 16-minute game, every 5 s | What it said in 8 ticks in a row |

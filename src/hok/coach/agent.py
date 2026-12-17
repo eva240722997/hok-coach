@@ -26,9 +26,12 @@ What it knows about the game is the guide of the player's role (`coach.knowledge
 ahead of everything that changes so the model's prompt cache holds it from call to call.
 A call names the cards it rests on, and an id that is not in the guide is dropped.
 
-The model is OpenAI's or Anthropic's, by its name: `gpt-...` goes through the OpenAI SDK
-(`OPENAI_API_KEY`), `claude-...` through the Anthropic SDK (`ant auth login`, or
-`ANTHROPIC_API_KEY`). Both are told the same thing and held to the same answer.
+The model is OpenAI's, DeepSeek's or Anthropic's, by its name: `gpt-...` goes through the
+OpenAI SDK (`OPENAI_API_KEY`), `deepseek-...` through the same SDK pointed at DeepSeek
+(`DEEPSEEK_API_KEY`), `claude-...` through the Anthropic SDK (`ant auth login`, or
+`ANTHROPIC_API_KEY`). All are told the same thing and held to the same answer. DeepSeek
+takes no schema for the answer, so its fields are spelled out at the end of what it is
+told, and it caches the unchanging start of a request by itself.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ import json
 import os
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from .. import library
 from .. import state as S
@@ -48,7 +52,12 @@ from . import knowledge as K
 MODEL = "gpt-6.2-sol"  # the user's choice of provider (2026-12-16); of its models the quickest and best grounded on the first games. `--model claude-opus-5-5` for Claude
 EFFORT = "low"  # the answer is one line and is wanted within the tick
 OPENAI = ("gpt-", "chatgpt-", "o1", "o3", "o4")  # model names that go to OpenAI
+DEEPSEEK = ("deepseek-",)  # and to DeepSeek: its API takes the OpenAI SDK's chat calls at another address
+DEEPSEEK_URL = "https://api.deepseek.com"
+WHO = {"openai": "OpenAI", "deepseek": "DeepSeek", "anthropic": "Claude"}
+KEY = {"openai": "OPENAI_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}  # the environment variable each provider's calls are signed with
 MAX_TOKENS = 3000  # the model's thinking counts toward it, and a briefing is a few hundred
+DEEPSEEK_MAX_TOKENS = 8000  # its thinking counts toward the limit too, and how much it thinks at low effort has not been measured
 TIMEOUT_S = 30.0
 EVERY_S = 5.0
 SPAN_MAX_S = 60.0  # the longest stretch of states one call is given
@@ -69,7 +78,10 @@ PRICE = {  # $ per million tokens: input, output, cache read, cache write. List 
     "claude-fable-5-2": (8.0, 40.0, 0.20, 10.0),
     "claude-sonnet-5-5": (2.0, 10.0, 0.10, 2.5),
     "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125),
+    "deepseek-flash": (0.15, 0.60, 0.003, 0.15),  # DeepSeek's off-peak list price as read 2026-12-17; it caches by itself and charges nothing more for writing
 }
+PEAK = {"deepseek-flash": (2.0, ((1, 4), (6, 10)))}  # a model whose price is this many times its list price in these hours UTC, Monday to Friday. Chinese public holidays are off-peak all day and are not known here: the estimate runs high on them
+OFFERED = ("gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra", "deepseek-flash", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2")  # the page's menu of models, in this order
 
 ANSWER = {
     "type": "object",
@@ -310,24 +322,47 @@ def progress(me: dict, g: float, target: int) -> str:
     return line + "。"
 
 
+class NoSignIn(Exception):
+    """A provider's key is not in the environment. Raised before any call: another provider's key is never sent in its place."""
+
+
 def provider(model: str) -> str:
-    return "openai" if model.startswith(OPENAI) else "anthropic"
+    return "openai" if model.startswith(OPENAI) else "deepseek" if model.startswith(DEEPSEEK) else "anthropic"
+
+
+def price(model: str, at: datetime | None = None) -> tuple[float, ...] | None:
+    """$ per million tokens (input, output, cache read, cache write) at the moment `at`, now when not given."""
+    p = PRICE.get(model)
+    if p and model in PEAK:
+        at = at or datetime.now(UTC)
+        times, hours = PEAK[model]
+        if at.weekday() < 5 and any(lo <= at.hour < hi for lo, hi in hours):
+            return tuple(x * times for x in p)
+    return p
 
 
 def signed_in(model: str) -> bool:
     """Whether a way to sign the model's calls can be seen, without making one."""
     from pathlib import Path
 
-    if provider(model) == "openai":
-        return bool(os.environ.get("OPENAI_API_KEY"))
+    if provider(model) in KEY:
+        return bool(os.environ.get(KEY[provider(model)]))
     return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")) or (Path.home() / ".config" / "anthropic").is_dir()
 
 
 def sign_in(model: str) -> str:
     """How to sign in for a model, in the player's words."""
-    if provider(model) == "openai":
-        return "设置环境变量 OPENAI_API_KEY，然后重启 hok serve。"
+    if provider(model) in KEY:
+        return f"设置环境变量 {KEY[provider(model)]}，然后重启 hok serve。"
     return "在终端运行 ant auth login（没有 ant 先 brew install anthropics/tap/ant），或者设置 ANTHROPIC_API_KEY，然后重启 hok serve。"
+
+
+def shape() -> str:
+    """The answer's fields in words, for a model that is given no schema: what each holds, and one answer as an example."""
+    lines = ["", "# 回答的格式", "", "只输出一个 json 对象，不要别的文字，也不要用代码块包起来。字段："]
+    lines += [f"- {key}：{spec['description']}" + (f"只能是 {'、'.join(spec['enum'])} 之一。" if "enum" in spec else "") for key, spec in ANSWER["properties"].items()]
+    lines += ["- brief 里的每一项是 {\"text\": 一条要点, \"cards\": [卡片编号]}。", "", "例子：", json.dumps({"read": "小龙快刷新，中线还没清", "speak": True, "fact": "小龙 10 秒后刷新", "call": "清完中线去河道", "urgency": "soon", "cards": [], "brief": [], "missing": ""}, ensure_ascii=False), ""]
+    return "\n".join(lines)
 
 
 def clock(g: float) -> str:
@@ -485,6 +520,13 @@ class Coach:
                 import openai
 
                 self.client = openai.OpenAI(timeout=TIMEOUT_S, max_retries=1)  # OPENAI_API_KEY
+            elif self.provider == "deepseek":
+                import openai
+
+                key = os.environ.get(KEY["deepseek"])
+                if not key:  # the SDK would reach for OPENAI_API_KEY by itself, and send OpenAI's key to DeepSeek
+                    raise NoSignIn(KEY["deepseek"])
+                self.client = openai.OpenAI(api_key=key, base_url=DEEPSEEK_URL, timeout=TIMEOUT_S, max_retries=1)
             else:
                 import anthropic
 
@@ -494,7 +536,7 @@ class Coach:
     def parts(self, game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None, mode: Mode = STANDARD) -> tuple[str, str]:
         """What the model is told at state `i`: the rules, the mode's own section of them and the guide, the same all game in one mode, then the states since video time `since_t` (and, with `brief`, the request for that stage's briefing)."""
         guide, _ = K.digest(game.role or K.GENERAL, game.hero)
-        return RULES + mode.rules + KB_HEAD + guide, turn(game, i, said, since_t, brief, mode)
+        return RULES + mode.rules + KB_HEAD + guide + (shape() if self.provider == "deepseek" else ""), turn(game, i, said, since_t, brief, mode)  # a model that takes no schema is told the answer's fields last
 
     def request(self, game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None, mode: Mode = STANDARD) -> dict:
         """The call to the model for state `i`, as its SDK takes it. What never changes within a game and a mode comes first."""
@@ -510,6 +552,15 @@ class Coach:
                 "max_output_tokens": MAX_TOKENS,
                 "store": False,  # nothing of the game is kept on their side beyond the call
                 "prompt_cache_key": "hok-" + hashlib.sha1(fixed.encode()).hexdigest()[:16],  # separate accounting for each guide and mode
+            }
+        if self.provider == "deepseek":
+            return {
+                "model": self.model,
+                # what never changes first: DeepSeek caches the start of a request that it has seen before, by itself
+                "messages": [{"role": "system", "content": fixed}, {"role": "user", "content": now}],
+                "response_format": {"type": "json_object"},  # it takes no schema: the fields are spelled out at the end of `fixed`
+                "reasoning_effort": self.effort,  # none (no thinking), low, high or max; it reads medium and xhigh as high
+                "max_tokens": DEEPSEEK_MAX_TOKENS,
             }
         req: dict = {
             "model": self.model,
@@ -533,6 +584,12 @@ class Coach:
             refused = any(getattr(c, "type", "") == "refusal" for item in resp.output if item.type == "message" for c in item.content)
             cut = resp.status == "incomplete"
             return {"text": resp.output_text, "model": resp.model, "usage": usage, "stopped": "refusal" if refused else "max_tokens" if cut else None}
+        if self.provider == "deepseek":
+            resp = self._client().chat.completions.create(**req)
+            u, choice = resp.usage, resp.choices[0]
+            hit = (getattr(u, "prompt_cache_hit_tokens", 0) or 0) if u else 0
+            usage = {"input": (u.prompt_tokens - hit) if u else 0, "cache_read": hit, "cache_write": 0, "output": u.completion_tokens if u else 0}
+            return {"text": choice.message.content or "", "model": resp.model, "usage": usage, "stopped": {"length": "max_tokens", "content_filter": "refusal"}.get(choice.finish_reason)}
         resp = self._client().beta.messages.create(**req)
         u = resp.usage
         usage = {"input": u.input_tokens or 0, "cache_read": u.cache_read_input_tokens or 0, "cache_write": u.cache_creation_input_tokens or 0, "output": u.output_tokens or 0}
@@ -558,7 +615,7 @@ class Coach:
         out["latency_s"] = round(time.monotonic() - started, 2)
         out["model"] = got["model"]
         usage = out["usage"] = got["usage"]
-        p = PRICE.get(self.model)
+        p = price(self.model)
         out["cost_usd"] = round((usage["input"] * p[0] + usage["output"] * p[1] + usage["cache_read"] * p[2] + usage["cache_write"] * p[3]) / 1e6, 5) if p else None
         if got["stopped"] == "refusal":
             return out | {"error": "refusal", "message": "模型拒绝了这一次请求"}
@@ -567,7 +624,7 @@ class Coach:
             call = str(a["call"]).strip()
             fact = str(a.get("fact") or "").strip().rstrip("，,。.！!：:")
             speak = bool(a["speak"]) and bool(call)
-            cited = _ids(a["cards"])
+            cited = _ids(a.get("cards") or [])  # a model held to no schema may leave the list out
             points = [(str(x.get("text") or "").strip(), _ids(x.get("cards") or [])) for x in (a.get("brief") or [] if stage else [])][:BRIEF_MAX]
         except (ValueError, KeyError, TypeError, AttributeError):
             return out | {"error": "bad_answer", "message": "模型的回答读不出来" + ("（输出被截断）" if got["stopped"] == "max_tokens" else "")}
@@ -599,12 +656,12 @@ def _ids(cards) -> list[str]:
 def _failure(e: Exception, model: str) -> dict:
     """An error from either SDK in the player's words. The two name their errors alike."""
     kind, text = type(e).__name__, str(e)
-    who = "OpenAI" if provider(model) == "openai" else "Claude"
-    if kind == "AuthenticationError" or (kind in ("TypeError", "OpenAIError") and ("authentication" in text or "api_key" in text)):
+    who = WHO[provider(model)]
+    if kind in ("AuthenticationError", "NoSignIn") or (kind in ("TypeError", "OpenAIError") and ("authentication" in text or "api_key" in text)):
         return {"error": "auth", "message": f"没有可用的 {who} API 登录。{sign_in(model)}"}
     body = getattr(e, "body", None)
     told = " ".join(str(x) for x in (text, getattr(e, "code", ""), getattr(e, "type", ""), *(body.values() if isinstance(body, dict) else ()))).lower()
-    if any(w in told for w in ("credit balance", "insufficient_quota", "credit_balance_exhausted", "no credits remaining")):  # OpenAI says this with the same 429 as a rate limit
+    if getattr(e, "status_code", None) == 402 or any(w in told for w in ("credit balance", "insufficient_quota", "credit_balance_exhausted", "no credits remaining", "insufficient balance")):  # OpenAI says this with the same 429 as a rate limit; DeepSeek with a 402
         return {"error": "credits", "message": f"{who} API 账户余额用完了，这次没有调用成功。充值之后再试。"}
     if kind == "RateLimitError":
         return {"error": "rate_limit", "message": "调用太频繁，被限流了。把间隔调大一点。"}

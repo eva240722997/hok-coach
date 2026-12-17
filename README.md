@@ -223,7 +223,7 @@ measured in the sample games:
 ## The coach, on a recorded game
 
 ```sh
-uv run hok serve --open          # http://127.0.0.1:8791; --model and --effort choose the model
+uv run hok serve --open          # http://127.0.0.1:8791; the page has a menu of models, --model sets the one it starts with
 uv run hok coach <id> --at 6:40  # one call from the command line; --dry prints what would be sent
 uv run hok coach <id> --at 6:40 --mode gold   # the same moment in the 极速刷钱 mode
 uv run hok judge <id> --from 1:00 --to 3:30 --mode gold --tag r4   # the coach over a stretch, judged; a paid call a question
@@ -271,11 +271,23 @@ in the next half minute and what that paid, and it counts the calls that sent
 him away from enemies beside him when he was not outnumbered. Nobody follows
 the calls on a recording, so what a call would have earned is not measured.
 
-The model is `gpt-6.2-sol` and needs `OPENAI_API_KEY`; `--model
-claude-opus-5-5` asks Claude instead and needs a Claude API sign-in (`ant auth
-login`, or `ANTHROPIC_API_KEY`). The state and the role's guide are sent as
-text, the video is not. With the default model a call takes 3 to 5 s (7 to 9
-with a briefing) and a 16-minute game asked every 5 s costs about $2.
+The model is chosen on the page, from a menu that says which ones are signed
+in; the choice is kept by the browser, and changing it in the middle of a game
+keeps what the coach has said so far. `--model` (for `hok coach` and `hok
+judge` too) takes the same names:
+
+| Model | Sign-in |
+|---|---|
+| `gpt-6.2-sol` (the default), `gpt-6.1-terra`, `gpt-6-luna`, `gpt-6.3-astra` | `OPENAI_API_KEY` |
+| `deepseek-flash` | `DEEPSEEK_API_KEY` |
+| `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | `ant auth login`, or `ANTHROPIC_API_KEY` |
+
+The state and the role's guide are sent as text, the video is not. With the
+default model a call takes 3 to 5 s (7 to 9 with a briefing) and a 16-minute
+game asked every 5 s costs about $2. `deepseek-flash` lists at a thirteenth
+of that price a token or less (twice that in DeepSeek's peak hours, 01:00
+to 04:00 and 06:00 to 10:00 UTC on weekdays); what it says and how long it
+takes have not been measured here yet.
 
 ## Teaching videos and articles: transcript and cards
 

@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 import json
 
 import anthropic
@@ -226,6 +227,61 @@ def test_a_gpt_model_is_asked_the_same_thing_through_its_own_sdk(guide):
     assert denied["error"] == "auth" and "OPENAI_API_KEY" in denied["message"]
     spent = A.Coach(fake_gpt(status=429)[0]).tick(game(), 80.0, [])
     assert spent["error"] == "credits" and "余额用完了" in spent["message"]  # not "asked too often": waiting does not bring credit back
+
+
+def fake_deepseek(answer: dict | str | None = None, status: int = 200, finish: str = "stop"):
+    """The OpenAI SDK pointed at DeepSeek, over a transport that answers from here."""
+    sent = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append((request, json.loads(request.content)))
+        if status != 200:
+            return httpx2.Response(status, json={"error": {"message": "Insufficient Balance", "type": "unknown_error", "code": "invalid_request_error"}})
+        text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
+        usage = {"prompt_tokens": 45000, "completion_tokens": 300, "total_tokens": 45300, "prompt_cache_hit_tokens": 42000, "prompt_cache_miss_tokens": 3000, "prompt_tokens_details": {"cached_tokens": 42000}, "completion_tokens_details": {"reasoning_tokens": 200}}
+        choice = {"index": 0, "finish_reason": finish, "message": {"role": "assistant", "content": text, "reasoning_content": "想了一下"}}
+        return httpx2.Response(200, json={"id": "c1", "object": "chat.completion", "created": 1, "model": "deepseek-flash", "choices": [choice], "usage": usage})
+
+    client = openai.OpenAI(api_key="test", base_url=A.DEEPSEEK_URL, max_retries=0, http_client=openai.DefaultHttpxClient(transport=httpx2.MockTransport(handler)))
+    return client, sent
+
+
+def test_a_deepseek_model_is_told_the_answers_fields_and_its_own_cache_is_counted(guide, monkeypatch):
+    monkeypatch.setattr(A, "PEAK", {})  # the price of the moment is tested by itself below
+    client, sent = fake_deepseek({"read": "下河道大怪快刷新", "speak": True, "call": "清完中线去下河道", "urgency": "soon"})  # no "cards": nothing holds it to the fields
+    said: list[A.Said] = []
+    coach = A.Coach(client, model="deepseek-flash")
+    out = coach.tick(game(), 80.0, said)
+    request, body = sent[0]
+    assert coach.provider == "deepseek" and request.url == "https://api.deepseek.com/chat/completions"
+    system, user = body["messages"]
+    assert system == {"role": "system", "content": A.RULES + A.KB_HEAD + K.digest("jungle", "澜")[0] + A.shape()}  # the same text every call: what DeepSeek caches by itself
+    assert user["role"] == "user" and "state-of-60" in user["content"]
+    assert body["response_format"] == {"type": "json_object"} and body["reasoning_effort"] == "low" and body["max_tokens"] == A.DEEPSEEK_MAX_TOKENS
+    assert "json" in A.shape() and all(f"- {key}：" in A.shape() for key in A.ANSWER["properties"])  # its JSON mode wants the word and the fields in the prompt
+    assert (out["call"], out["urgency"], out["cards"], said) == ("清完中线去下河道", "soon", [], [A.Said(60.0, "清完中线去下河道")])
+    assert out["usage"] == {"input": 3000, "cache_read": 42000, "cache_write": 0, "output": 300}
+    assert out["cost_usd"] == round((3000 * 0.15 + 300 * 0.60 + 42000 * 0.003) / 1e6, 5)
+    assert A.Coach(fake_deepseek("   ")[0], model="deepseek-flash").tick(game(), 80.0, [])["error"] == "bad_answer"  # it answers with spaces when it has no JSON
+    assert A.Coach(fake_deepseek({"speak": True}, finish="length")[0], model="deepseek-flash").tick(game(), 80.0, [])["message"] == "模型的回答读不出来（输出被截断）"
+    broke = A.Coach(fake_deepseek(status=402)[0], model="deepseek-flash").tick(game(), 80.0, [])
+    assert broke["error"] == "credits" and "DeepSeek" in broke["message"]
+    denied = A.Coach(fake_deepseek(status=401)[0], model="deepseek-flash").tick(game(), 80.0, [])
+    assert denied["error"] == "auth" and "DEEPSEEK_API_KEY" in denied["message"]
+
+
+def test_deepseek_is_never_sent_another_providers_key_and_costs_double_at_its_peak_hours(guide, monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-the-other-providers")
+    out = A.Coach(model="deepseek-flash").tick(game(), 80.0, [])  # the SDK alone would have taken OPENAI_API_KEY
+    assert out["error"] == "auth" and "DEEPSEEK_API_KEY" in out["message"] and not A.signed_in("deepseek-flash")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-its-own")
+    assert A.signed_in("deepseek-flash") and A.Coach(model="deepseek-flash")._client().api_key == "sk-its-own"
+    at = lambda day, hour: datetime(2026, 12, day, hour, 30, tzinfo=UTC)  # noqa: E731  the 17th is a Thursday
+    off = (0.15, 0.60, 0.003, 0.15)
+    assert A.price("deepseek-flash", at(17, 12)) == off and A.price("deepseek-flash", at(17, 4)) == off and A.price("deepseek-flash", at(19, 2)) == off  # midday, between the two peaks, a Saturday
+    assert A.price("deepseek-flash", at(17, 2)) == A.price("deepseek-flash", at(17, 9)) == (0.30, 1.20, 0.006, 0.30)
+    assert A.price("gpt-6.2-sol", at(17, 2)) == A.PRICE["gpt-6.2-sol"] and A.price("no-such-model") is None
 
 
 def test_which_sign_in_a_model_needs(monkeypatch):

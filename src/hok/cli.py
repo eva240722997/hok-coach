@@ -546,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
         ("serve", cmd_serve, "the coach's page: the game plays, its state streams by, the coach speaks"),
     ):
         p = sub.add_parser(name, help=text)
-        p.add_argument("--model", default="gpt-6.2-sol", help="the model that coaches: gpt-... through OpenAI (OPENAI_API_KEY), claude-... through Anthropic (default gpt-6.2-sol)")
+        p.add_argument("--model", default="gpt-6.2-sol", help="the model that coaches: gpt-... through OpenAI (OPENAI_API_KEY), deepseek-... through DeepSeek (DEEPSEEK_API_KEY), claude-... through Anthropic (default gpt-6.2-sol; the page's menu has the others)")
         p.add_argument("--effort", default="low", choices=["none", "low", "medium", "high", "xhigh", "max"], help="how hard it thinks; low keeps a call inside the tick (none: only the GPT models that take it)")
         p.set_defaults(fn=fn)
         if name == "coach":

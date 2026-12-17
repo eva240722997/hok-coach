@@ -1,8 +1,8 @@
 """The coach's page: a recorded game plays, its state streams by on the left, the coach speaks on the right.
 
     uv run hok serve                 # http://127.0.0.1:8791
-    uv run hok serve --model gpt-6.2-sol          # another GPT model
-    uv run hok serve --model claude-opus-5-5      # Claude instead (needs its own sign-in)
+    uv run hok serve --model deepseek-flash       # the model the page starts with; its menu has the others
+    uv run hok serve --model claude-opus-5-5      # Claude (needs its own sign-in)
 
 The browser plays the video and is the clock. Each second it shows the state of that
 second (the short form of `state.jsonl`), and every few seconds it asks the coach for a
@@ -10,8 +10,8 @@ call. The coach is asked with a video time and builds what it tells the model fr
 states up to that time, so the page cannot hand it anything from later in the game.
 
 It listens on this machine only. The videos it plays are the user's study material and
-stay here; what goes to the model (OpenAI's or Anthropic's, by its name) is text: the
-state, and the guide of the player's role.
+stay here; what goes to the model (OpenAI's, DeepSeek's or Anthropic's, by its name) is
+text: the state, and the guide of the player's role.
 """
 
 from __future__ import annotations
@@ -44,11 +44,16 @@ class Tick(BaseModel):
     role: str | None = None
     span_s: float = A.EVERY_S  # how far back the states the coach is given go: to the page's last question
     mode: str = A.STANDARD.key  # what the player wants out of the game; the page starts a new session when it changes
+    model: str | None = None  # one of the page's menu; the one the server was started with when not given
 
 
-def create_app(coach: A.Coach | None = None) -> FastAPI:
+def create_app(coach: A.Coach | None = None, make=None) -> FastAPI:
+    """`coach` asks the model the server was started with; `make(model)` gives the coach for another model of the page's menu."""
     app = FastAPI(title="HoK coach", docs_url=None, redoc_url=None, openapi_url=None)
     coach = coach or A.Coach()
+    make = make or (lambda model: A.Coach(model=model, effort=coach.effort))
+    coaches = {coach.model: coach}
+    offered = list(dict.fromkeys((*A.OFFERED, coach.model)))
     games: dict[tuple[str, str | None], A.Game] = {}
     said: dict[str, list[A.Said]] = {}
     lock = threading.Lock()
@@ -74,6 +79,17 @@ def create_app(coach: A.Coach | None = None) -> FastAPI:
                 except (FileNotFoundError, ValueError) as e:
                     raise HTTPException(409, str(e)) from None
             return games[video_id, role]
+
+    def pick(model: str | None):
+        """The coach that asks `model`. Only the menu's models: the name goes into a paid call."""
+        if not model or model == coach.model:
+            return coach
+        if model not in offered:
+            raise HTTPException(422, "no such model")
+        with lock:
+            if model not in coaches:
+                coaches[model] = make(model)
+            return coaches[model]
 
     @app.get("/")
     def page():
@@ -115,7 +131,17 @@ def create_app(coach: A.Coach | None = None) -> FastAPI:
 
     @app.get("/api/coach/status")
     def status():
-        return {"model": coach.model, "effort": coach.effort, "every_s": A.EVERY_S, "signed_in": A.signed_in(coach.model), "sign_in": A.sign_in(coach.model), "roles": K.ROLE_NAME, "guides": {r: K.books(r) for r in K.ROLE_NAME}, "modes": {m.key: {"name": m.name, "gold_per_min": m.gold_per_min} for m in A.MODES.values()}}
+        return {
+            "model": coach.model,
+            "effort": coach.effort,
+            "every_s": A.EVERY_S,
+            "signed_in": A.signed_in(coach.model),
+            "sign_in": A.sign_in(coach.model),
+            "models": [{"id": m, "by": A.WHO[A.provider(m)], "signed_in": A.signed_in(m), "sign_in": A.sign_in(m)} for m in offered],
+            "roles": K.ROLE_NAME,
+            "guides": {r: K.books(r) for r in K.ROLE_NAME},
+            "modes": {m.key: {"name": m.name, "gold_per_min": m.gold_per_min} for m in A.MODES.values()},
+        }
 
     @app.post("/api/coach/tick")
     def tick(req: Tick):
@@ -124,18 +150,19 @@ def create_app(coach: A.Coach | None = None) -> FastAPI:
             mine = said.setdefault(req.session, [])
             while len(said) > SESSIONS:
                 said.pop(next(iter(said)))
-        return coach.tick(g, req.t, mine, req.span_s, mode=A.mode_of(req.mode))
+        return pick(req.model).tick(g, req.t, mine, req.span_s, mode=A.mode_of(req.mode))
 
     @app.get("/api/coach/prompt", response_class=PlainTextResponse)
-    def prompt(video_id: str, t: float, role: str | None = None, session: str = "", span_s: float = A.EVERY_S, mode: str = A.STANDARD.key):
+    def prompt(video_id: str, t: float, role: str | None = None, session: str = "", span_s: float = A.EVERY_S, mode: str = A.STANDARD.key, model: str | None = None):
         """What the coach would send the model at video time `t`, to read."""
         g = game(video_id, role)
         i = g.at(t)
         if i is None:
             raise HTTPException(409, "no game on screen yet at that time")
         told = [x for x in said.get(session, []) if x.g < g.states[i]["g"]]
-        fixed, now = coach.parts(g, i, told, t - min(max(span_s, 1.0), A.SPAN_MAX_S), A.due(g.states[i]["g"], told), A.mode_of(mode))  # with the request for a briefing when the next tick would carry one
-        return "\n".join([f"model: {coach.model}    effort: {coach.effort}    mode: {A.mode_of(mode).name}", "", "======== 每次都变的部分（这几秒里每一秒的战局） ========", "", now, "", "======== 不变的部分（规则、模式和知识库，模型会缓存） ========", "", fixed])
+        asked = pick(model)
+        fixed, now = asked.parts(g, i, told, t - min(max(span_s, 1.0), A.SPAN_MAX_S), A.due(g.states[i]["g"], told), A.mode_of(mode))  # with the request for a briefing when the next tick would carry one
+        return "\n".join([f"model: {asked.model}    effort: {asked.effort}    mode: {A.mode_of(mode).name}", "", "======== 每次都变的部分（这几秒里每一秒的战局） ========", "", now, "", "======== 不变的部分（规则、模式和知识库，模型会缓存） ========", "", fixed])
 
     return app
 

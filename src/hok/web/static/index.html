@@ -111,7 +111,7 @@
   <label><input type="checkbox" id="speakOn"> 朗读</label>
   <span class="spacer"></span>
   <span id="cost" class="chip" title="按列表价估算，不是账单">花费 $0.000</span>
-  <span id="model" class="chip">…</span>
+  <label title="教练用哪个模型。换了模型，教练对这一局说过的话还记着">模型 <select id="model"></select></label>
 </header>
 <div id="notice" hidden></div>
 <main>
@@ -163,11 +163,17 @@ function pretty(v, pad = "") {  // indented, with a list of plain values kept on
 }
 
 function notice(html) { $("notice").hidden = !html; $("notice").innerHTML = html || ""; }
+function signInNotice() {  // the model chosen in the menu, when its sign-in cannot be seen
+  const m = st.status.models.find(x => x.id === $("model").value);
+  if (m && !m.signed_in) { notice(`教练用的模型（${esc(m.id)}，${esc(m.by)}）还没有登录，教练一栏会报错（左边的战局不受影响）。${esc(m.sign_in)}`); st.signNote = true; }
+  else if (st.signNote) { notice(""); st.signNote = false; }  // only its own notice is taken down
+}
 
 async function init() {
   st.status = await (await fetch("/api/coach/status")).json();
   st.videos = await (await fetch("/api/videos")).json();
-  $("model").textContent = `${st.status.model} · ${st.status.effort}`;
+  $("model").innerHTML = st.status.models.map(m => `<option value="${esc(m.id)}">${esc(m.id)} · ${esc(st.status.effort)}${m.signed_in ? "" : "（没登录）"}</option>`).join("");
+  $("model").value = st.status.models.some(m => m.id === localStorage.getItem("hok.model")) ? localStorage.getItem("hok.model") : st.status.model;
   $("role").innerHTML = `<option value="">没选</option>` + Object.entries(st.status.roles).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
   $("video").innerHTML = st.videos.map(v => `<option value="${v.id}" ${v.ready ? "" : "disabled"}>${esc(v.hero || "?")} · ${esc(v.title.slice(0, 44))}${v.ready ? "" : "（还没处理）"}</option>`).join("");
   $("mode").innerHTML = Object.entries(st.status.modes).map(([k, m]) => `<option value="${k}">${esc(m.name)}</option>`).join("");
@@ -177,7 +183,7 @@ async function init() {
   $("onlyCalls").checked = localStorage.getItem("hok.onlyCalls") === "1";
   $("coach").classList.toggle("only-calls", $("onlyCalls").checked);
   const ready = st.videos.filter(v => v.ready);
-  if (!st.status.signed_in) notice(`教练用的模型（${esc(st.status.model)}）还没有登录，教练一栏会报错（左边的战局不受影响）。${esc(st.status.sign_in)}`);
+  signInNotice();
   if (!ready.length) { notice(`库里还没有处理好的对局。先运行：<code>${esc((st.videos[0] || { todo: ["uv run hok get <链接> --kind my_game"] }).todo.join(" && "))}</code>`); return; }
   const want = localStorage.getItem("hok.video");
   $("video").value = (ready.find(v => v.id === want) || ready[0]).id;
@@ -233,7 +239,7 @@ function loop() {
     st.idx = i;
     drawMap(i >= 0 ? st.game.states[i].s : null);
     showGold(i >= 0 ? st.game.states[i] : null);
-    $("promptLink").href = `/api/coach/prompt?video_id=${st.game.id}&t=${t.toFixed(1)}&session=${st.session}&span_s=${$("every").value}&mode=${$("mode").value}` + ($("role").value ? `&role=${$("role").value}` : "");
+    $("promptLink").href = `/api/coach/prompt?video_id=${st.game.id}&t=${t.toFixed(1)}&session=${st.session}&span_s=${$("every").value}&mode=${$("mode").value}&model=${encodeURIComponent($("model").value)}` + ($("role").value ? `&role=${$("role").value}` : "");
     if (st.last) $("now").classList.toggle("stale", i >= 0 && st.game.states[i].g - st.last.g > 20);
   }
   const every = Number($("every").value);
@@ -254,7 +260,7 @@ async function ask(i, t, span) {
   const session = st.session;
   let r;
   try {
-    r = await (await fetch("/api/coach/tick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, video_id: st.game.id, t, role: $("role").value || null, span_s: span, mode: $("mode").value }) })).json();
+    r = await (await fetch("/api/coach/tick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, video_id: st.game.id, t, role: $("role").value || null, span_s: span, mode: $("mode").value, model: $("model").value }) })).json();
   } catch (e) { r = { error: "page", message: "连不上本地服务（hok serve 还开着吗？）", g: st.game.states[i].g, clock: clock(st.game.states[i].g) }; }
   st.busy = false;
   if (session !== st.session) return;  // another game was loaded meanwhile
@@ -434,6 +440,13 @@ $("mode").onchange = () => {  // another aim: what the coach said so far was sai
   showGold(st.idx >= 0 ? st.game.states[st.idx] : null);
   const note = document.createElement("div"); note.className = "item quiet";
   note.innerHTML = `<span class="head">模式改为「${esc(st.status.modes[$("mode").value].name)}」</span> <span class="read">· 教练重新讲这个阶段</span>`;
+  $("feed").prepend(note);
+};
+$("model").onchange = () => {  // the same game and the same memory of it, asked of another model
+  localStorage.setItem("hok.model", $("model").value);
+  signInNotice();
+  const note = document.createElement("div"); note.className = "item quiet";
+  note.innerHTML = `<span class="head">模型改为 ${esc($("model").value)}</span>`;
   $("feed").prepend(note);
 };
 $("speakOn").onchange = () => { localStorage.setItem("hok.speak", $("speakOn").checked ? "1" : "0"); if (!$("speakOn").checked && "speechSynthesis" in window) speechSynthesis.cancel(); };
