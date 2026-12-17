@@ -1,16 +1,20 @@
-"""The coach agent: one game state in, at most one short call out.
+"""The coach agent: a stretch of game states in, at most one short call out, and a briefing as each stage begins.
 
     uv run hok coach <video_id> --at 6:40          # what the coach says at that game time
     uv run hok coach <video_id> --at 6:40 --dry    # what it would be sent, without calling the model
+    uv run hok coach <video_id> --at 0:10 --brief  # with the briefing of the stage that moment is in
 
-Every few seconds the coach is given the state of that moment (the short form `hok state
---at` prints), where the player and the enemies were five and ten seconds before, and
-what it said in the last two minutes. It answers with one line to say, or with nothing.
-It is given nothing from after the moment: a recording is coached the way a live game
-would be.
+Every few seconds the coach is given every state since it was last asked, a line a
+second (the short form `hok state --at` prints), so that it reads a stretch of the game
+and not one moment of it, and what it said in the last two minutes. It answers with one
+line to say, or with nothing. It is given nothing from after the moment: a recording is
+coached the way a live game would be.
 
-Each call is given every state since the one before it, a line a second, so that it
-reads a stretch of the game and not one moment of it.
+A call is an action, with the thing that set it off before it: a fact with nothing to
+do about it is not said. And the coach teaches as well as warns: a game is cut into the
+stretches the guides themselves cut it into (`STAGES`), and as each begins the coach
+writes a briefing of how the player's hero and role play it, every point resting on a
+card.
 
 What it knows about the game is the guide of the player's role (`coach.knowledge`), sent
 ahead of everything that changes so the model's prompt cache holds it from call to call.
@@ -38,12 +42,14 @@ from . import knowledge as K
 MODEL = "gpt-6.2-sol"  # the user's choice of provider (2026-12-16); of its models the quickest and best grounded on the first games. `--model claude-opus-5-5` for Claude
 EFFORT = "low"  # the answer is one line and is wanted within the tick
 OPENAI = ("gpt-", "chatgpt-", "o1", "o3", "o4")  # model names that go to OpenAI
-MAX_TOKENS = 2000  # the model's thinking counts toward it
+MAX_TOKENS = 3000  # the model's thinking counts toward it, and a briefing is a few hundred
 TIMEOUT_S = 30.0
 EVERY_S = 5.0
 SPAN_MAX_S = 60.0  # the longest stretch of states one call is given
 MEMORY_S = 120.0  # how far back the coach is told what it said
 MEMORY_N = 8
+BRIEF_LEAD_S = 8.0  # a stage's briefing is asked for this long before the stage begins, to be on screen when it does
+BRIEF_MAX = 6  # points in a briefing
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 WITH_FALLBACK = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}  # models whose declined requests the API can re-run on another
 PRICE = {  # $ per million tokens: input, output, cache read, cache write. List prices (OpenAI's as read 2026-12-16, Anthropic's as of 2026-11-03), for the estimate shown beside a call
@@ -60,58 +66,98 @@ PRICE = {  # $ per million tokens: input, output, cache read, cache write. List 
 ANSWER = {
     "type": "object",
     "properties": {
-        "read": {"type": "string", "description": "一句话：这一刻局面里最要紧的是什么。给玩家赛后看，不朗读。"},
-        "speak": {"type": "boolean", "description": "现在要不要提醒玩家。没有新情况就是 false。"},
-        "call": {"type": "string", "description": "提醒的那句话，不超过 20 个字，说做什么。speak 为 false 时是空字符串。"},
+        "read": {"type": "string", "description": "一句话：这一刻局面里最要紧的是什么，为什么这么建议。给玩家赛后看，不朗读。"},
+        "speak": {"type": "boolean", "description": "现在要不要提醒玩家。说不出该做什么，就是 false。"},
+        "fact": {"type": "string", "description": "这句提醒的起因：刚发生了什么，不超过 12 个字，比如“米莱狄进了上野”“小龙 10 秒后刷新”。没有起因（按时间点讲打法）或者 speak 为 false 时是空字符串。"},
+        "call": {"type": "string", "description": "玩家现在要做的动作，动词开头，不超过 16 个字，比如“退回塔下清线”。不是描述局面。speak 为 false 时是空字符串。"},
         "urgency": {"type": "string", "enum": ["now", "soon", "info"], "description": "now：马上要做；soon：接下来十几秒；info：知道就行。"},
-        "cards": {"type": "array", "items": {"type": "string"}, "description": "这句提醒依据的知识库卡片编号。只凭战局事实的提醒留空。"},
+        "cards": {"type": "array", "items": {"type": "string"}, "description": "这句提醒依据的知识库卡片编号。动作直接出自战局事实、没有用卡片时留空。"},
+        "brief": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "一条要点：一句具体的话，做什么、怎么做，不超过 40 个字。"},
+                    "cards": {"type": "array", "items": {"type": "string"}, "description": "这一条依据的卡片编号，至少一张。"},
+                },
+                "required": ["text", "cards"],
+                "additionalProperties": False,
+            },
+            "description": "阶段讲解的要点。只有输入里写了“这一次要写阶段讲解”才写，否则是空数组。",
+        },
+        "missing": {"type": "string", "description": "写阶段讲解时：这个阶段玩家多半想知道、知识库里却没有讲的事，一句话。都讲到了，或者这一次不写阶段讲解，是空字符串。"},
     },
-    "required": ["read", "speak", "call", "urgency", "cards"],
+    "required": ["read", "speak", "fact", "call", "urgency", "cards", "brief", "missing"],
     "additionalProperties": False,
 }
 
-RULES = """你是《王者荣耀》的实时教练。玩家正在打一局游戏，你每隔几秒收到这几秒里每一秒的战局（从他屏幕上读出来的 JSON，一行一秒），决定现在要不要提醒他一句。
+RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知识库是职业教练教学视频里的话整理成的卡片，你整份读过，玩家没有背下来：你的工作是盯着战局，在对的时候把对的那一条讲给他。只报小地图上发生了什么不算教练，教练要说该怎么办。
 
-# 怎么说
+你每隔几秒收到这几秒里每一秒的战局（从他屏幕上读出来的 JSON，一行一秒）。你有两种话：
 
-玩家在操作，只能扫一眼或者听一句。所以：
+- 提醒（fact 和 call）：一句现在就能照做的话。每次都要决定说不说。
+- 阶段讲解（brief）：一个阶段开始时，把这个英雄、这个位置在这个阶段该怎么打讲清楚。只有输入里写了“这一次要写阶段讲解”才写。
 
-- 提醒是一句能立刻照做的话，不超过 20 个字，说做什么，不解释原因。原因写在 read 里，那是给他赛后看的。
-- 大多数时候不该开口。局面没有新变化，或者你刚说过同一件事，就 speak=false。平均十几二十秒一句是合适的密度：说得太密，玩家会开始无视你。
-- 值得开口的时候，是局面里出现了他该应对的变化：敌人消失了或者出现在附近、有人阵亡或复活让双方人数变了、塔或野怪的状态变了、河道大怪快刷新了、兵线到了适合做某件事的位置。
-- "你之前的提醒"里已经说过的事，局面没变就不要再说。
+# 提醒怎么说
+
+玩家在操作，只能扫一眼或者听一句。
+
+- call 是动作：玩家现在该做什么，动词开头，不超过 16 个字。比如“退回塔下清线”“叫中路一起守蓝 buff”“清完这波去上河道”。
+- fact 是起因：刚发生的哪件事让你说这句话，不超过 12 个字。比如“米莱狄进了上野”“小龙 10 秒后刷新”。按时间点讲打法、没有起因的时候留空。
+- 只有事实、没有动作，不算提醒。“米莱狄进上野了！”玩家听完不知道该干什么：要么接着说出该怎么办，要么不说。call 不许只是把局面再描述一遍。
+- 道理写在 read 里，那是给他赛后看的，不朗读。
+- 平均十几二十秒一句是合适的密度：说得太密，玩家会开始无视你。“你之前的提醒”和“这个阶段你讲过的要点”里已经说过的事，局面没变就不要再说。
+
+# 什么时候开口
+
+- 局面里出现了他该应对的变化：敌人消失了或者出现在附近、有人阵亡或复活让双方人数变了、塔或野怪的状态变了、小龙大龙或红蓝 buff 快刷新了、兵线到了适合做某件事的位置。
+- 知识库里的时机到了：很多卡片写明了时间点或条件（“何时”）。游戏时间走到那里，或者战局对上了那个条件，而且和玩家的英雄、位置对得上，就把那张卡片的做法说给他，哪怕小地图上什么都没变。对线期小地图常常很安静，这正是讲技能怎么放、兵线怎么清、什么时候换血、清完线去哪的时候。
+- 两种情况都没有，就 speak=false。
 
 # 依据什么
 
-下面的知识库是职业教练教学视频里的话整理成的卡片，一行一条，方括号里是卡片编号。
+- 动作要来自知识库。先找和这一刻对得上的卡片，用了哪张就把编号写进 cards，一般一到两张。
+- 找不到卡片，但战局事实本身就指向一个动作（人少就后撤、敌人都阵亡了就去拿没人守的资源、敌方打野在另一边露头就可以压线），可以说这个动作，cards 留空。
+- 英雄的技能效果、连招、加点、出装、谁克制谁，只能照知识库里写的说。知识库没讲的不要凭印象编：宁可不说，也不要给一句听起来对、其实没有依据的话。
+- 卡片的条件是你看不到的东西（等级、血量、技能有没有好）时，把条件原样说给玩家，由他自己判断：“到 2 级再换血”“技能好了再上”。不要替他假设条件成立。
+- 卡片带“英雄”的，是讲玩家这个英雄的；带“对上”的，是对面有那个英雄时才用得上。
 
-- 打法上的建议要来自知识库。用了哪张卡，就把它的编号写进 cards。挑和这一刻最对得上的，一般一到两张。
-- 只陈述战局事实的提醒可以不引卡片，cards 留空。比如"敌方打野 20 秒没露面"、"下河道大怪 10 秒后刷新"。
-- 知识库没讲到、战局里也看不出来的事，不要说。宁可沉默，也不要给一句听起来对、其实没有依据的话。
+# 判断双方强弱
+
+同一个局面，顺风和逆风的打法相反。给建议之前先看：
+
+- lead：kills 是人头差，towers 是推塔差，大于 0 是我方领先，小于 0 是落后。
+- alive_count：现在场上几打几。
+- 每个英雄的 died：这一局已经阵亡了几次（没有这一项就是还没阵亡过）。敌方死得多的是突破口；我方死得多的队友发育差，别指望他单独守线或者先手。敌方的次数是按头像认的，差一两次是正常的。
+- 玩家自己的 kda 是 [击杀, 死亡, 助攻]，gold 是手上没花的金币。
+- 人头和塔都领先、场上人数又多，是顺风：可以压线、进对面野区、开龙、逼团。落后或者人数少，是逆风：守塔清线、不接正面团、等队友复活、换资源。知识库里顺风逆风各有卡片，按现在是哪一种来挑。
+- 双方的经济（金币总数）、每个人的等级和装备不在战局里：屏幕上平时不显示，只有打开经济面板才有，现在没有读。所以不要说“经济领先多少”，强弱只能按人头、塔和阵亡次数来估。
 
 # 战局里没有的东西
 
-读取器只读了小地图和几个数字。下面这些你都不知道，不要假设，也不要据此给建议：
+下面这些你都不知道，不要假设：
 
-- 任何人的血量、蓝量、等级、装备、技能有没有好
+- 任何人的血量、蓝量、等级、装备、技能有没有好，双方的经济
 - 谁杀了谁（只知道哪一方拿了人头，以及是不是玩家自己）
 - 草丛里、视野外发生的事
+- 谁和谁对线：看谁和玩家站在同一条路上。还没人露面的时候可以按英雄常打的位置估，话里要留余地。
 
 # 战局 JSON 怎么读
 
 - pos 是 [x, y]，小地图上的位置，0 到 1。我方基地在 (0, 0)，敌方基地在 (1, 1)。中路沿对角线；上路（top）沿左边再沿上边，下路（bot）沿下边再沿右边；河道是从 (0, 1) 到 (1, 0) 的斜线。
-- top 和 bot 只是小地图上的上下。哪条是对抗路、哪条是发育路，战局里没有写，要看我方谁在哪条路对线（射手和辅助一般在发育路，战士和坦克一般在对抗路）。暴君在发育路一侧的河道，主宰在对抗路一侧。看不出来的时候，就说"上路""下路""上河道""下河道"。
-- zone 是这个位置的名字。near_ally_mid_1 是我方中路一塔旁边（1 是外塔，2 是二塔，3 是高地塔，base 是水晶）；near_enemy_buff_top 是敌方靠上路一侧的 buff 旁边（camp 是小野怪，buff 是红蓝 buff 之一，分不清红蓝）；mid_lane 是在中路兵线上；own_side_top、enemy_side_bot 是某一方半场靠上或靠下的一侧（野区或线旁）；river_top、river_bot 是河道的上半和下半。
+- top 和 bot 是小地图上的上下。输入开头会写这一局哪条边路是发育路、哪条是对抗路（小龙那一侧的是发育路，大龙那一侧的是对抗路）。说话时用“发育路”“对抗路”；开头没写的时候，才说“上路”“下路”。
+- river 是小龙和大龙。小龙就是暴君（小地图上金色的图标），大龙就是主宰（紫色的图标）。pit 是它在哪边的河道（river_top 上河道，river_bot 下河道），state 是 alive（在场）、away（不在）或者 "in 20 s"（20 秒后刷新）。说话时叫“小龙”“大龙”，不要叫“河道大怪”。
+- ally_red_buff、ally_blue_buff 是我方的红 buff 和蓝 buff，enemy_red_buff、enemy_blue_buff 是敌方的。说话时要分清红蓝。camp 是小野怪。
+- zone 是这个位置的名字。near_ally_mid_1 是我方中路一塔旁边（1 是外塔，2 是二塔，3 是高地塔，base 是水晶）；near_enemy_red_buff 是敌方红 buff 旁边；mid_lane 是在中路兵线上；own_side_top、enemy_side_bot 是某一方半场靠上或靠下的一侧（野区或线旁）；river_top、river_bot 是河道的上半和下半。
 - unseen_s：这个英雄已经这么多秒没在小地图上出现了，pos 是最后看见他的地方。没有 unseen_s 就是现在看得见。pos 是 null 表示这局还没见过他。
-- dead 为 true：这个英雄阵亡了（游戏自己在小地图旁边的头像栏里显示的），respawn_in_s 是还有几秒复活，数字没读出来时没有这一项。阵亡的英雄不在地图上，他不是"消失"，也不是"位置不明"：数双方人数、判断某个敌人会不会来的时候，要把他去掉，直到他复活。
-- dead 的英雄带 sure: false：那一方有一个人阵亡是确定的（人数是准的），但是不是这个英雄没有把握（阵亡头像是灰的，认不太准）。这时候按人数说话，不要把话建立在"偏偏是他死了"上。
+- dead 为 true：这个英雄阵亡了（游戏自己在小地图旁边的头像栏里显示的），respawn_in_s 是还有几秒复活，数字没读出来时没有这一项。阵亡的英雄不在地图上，他不是“消失”，也不是“位置不明”：数双方人数、判断某个敌人会不会来的时候，要把他去掉，直到他复活。
+- dead 的英雄带 sure: false：那一方有一个人阵亡是确定的（人数是准的），但是不是这个英雄没有把握（阵亡头像是灰的，认不太准）。这时候按人数说话，不要把话建立在“偏偏是他死了”上。
 - revived_s：这个英雄复活了这么多秒，之后还没在小地图上出现过。他是从自己的基地出发的。
 - 有 unseen_s、没有 dead 的敌人，才是活着但看不见的。
 - alive_count 是双方现在活着的人数（一局是五打五）。某一行没有 alive_count，是那一秒没读到头像栏（被大地图、传送画面之类挡住了，或者这一局根本没读阵亡信息）：按最近有 alive_count 的那一行来看；这几秒里一行都没有，别人是死是活就是不知道，不要猜。
-- me 是玩家自己。gold 是手上没花的金币，kda 是 [击杀, 死亡, 助攻]。alive 为 false 时 respawn_in_s 是还有几秒复活。
+- me 是玩家自己。alive 为 false 时 respawn_in_s 是还有几秒复活。
 - towers_down 是已经倒了的塔，towers_low 是血量低的塔。
-- camps_up 是现在在场的野怪；camps_back_in_s 是小地图上显示了刷新倒计时的野怪，还有几秒刷新。没列出来的野怪是被打掉了，或者看不清。
-- river 是两个河道大怪：alive 在场，away 不在，"in 20 s" 是 20 秒后刷新。
+- camps_up 是现在在场的野怪和 buff；camps_back_in_s 是小地图上显示了刷新倒计时的，还有几秒刷新。没列出来的是被打掉了，或者看不清。
 - lanes 是三条兵线。front 是两边小兵交战的位置，0 是我方基地，1 是敌方基地，0.5 左右是河道；大于 0.5 是我方兵线压过去了。ally_groups 和 enemy_groups 是小地图上看到的兵团数，读数偏少。某条路没有列出来，是这几秒没看到那条路上的兵。
 - cooldowns_s 是玩家自己技能栏上正在转的倒计时，不知道分别是哪个技能。
 - last_minute 是最近一分钟发生的事，带游戏时间。
@@ -126,9 +172,23 @@ RULES = """你是《王者荣耀》的实时教练。玩家正在打一局游戏
 - 某个读数只在一行里出现、前后几行都对不上（比如一个英雄的位置跳到很远又跳回来），多半是读错了，不要据此提醒。
 - last_minute 只写在最后一行。
 
+# 阶段讲解
+
+输入里写了“这一次要写阶段讲解”时，在 brief 里把这个阶段怎么打讲给玩家。他会在阶段开始时看一遍，之后随时回头看。
+
+- 最多 6 条，每条一句具体的话：做什么、怎么做，不超过 40 个字。不要写“注意视野”“把握节奏”这种空话。
+- 先写和他这个英雄直接有关的：技能怎么加点、怎么放，连招，怎么清线，怎么更快升级，对上这一局的对位英雄怎么打。知识库里有这个英雄或者这个对位的卡片就优先用。
+- 再写他这个位置在这个阶段的节奏：清完线去哪、几分几秒要到哪、和谁配合、这个阶段结束前要做到什么。
+- 最后写要防的事：这个阶段最常见的死法和错误。
+- 按现在的强弱来选：顺风写怎么扩大优势，逆风写怎么止损。
+- 每一条都要有卡片依据，把编号写进那一条的 cards。没有卡片支持的话不要写进 brief。
+- missing：这个阶段玩家多半想知道、知识库里却没有讲的事（比如这个英雄一级学什么技能、对上这个英雄怎么打），用一句话列出来，他好去找教学视频补上。都讲到了就留空。
+- 写阶段讲解的这一次，read 写现在的局势：顺风、逆风还是均势，依据是什么。提醒（fact、call）照常决定。
+- 输入里没有写“这一次要写阶段讲解”时，brief 是空数组，missing 是空字符串。
+
 # 回答
 
-用给定的 JSON 格式回答。read 写这一刻最要紧的一件事；不提醒时 call 是空字符串。
+用给定的 JSON 格式回答。不提醒时 fact 和 call 都是空字符串。
 
 # 知识库
 
@@ -159,12 +219,44 @@ def clock(g: float) -> str:
     return f"{int(g // 60)}:{int(g % 60):02d}"
 
 
+@dataclass(frozen=True)
+class Stage:
+    """A stretch of a game that is played one way: the guides cut a game at these times themselves."""
+
+    key: str
+    start: float  # game seconds
+    name: str
+
+
+STAGES = [
+    Stage("open", 0, "出门到第一波兵线（开局到 0:30）"),
+    Stage("lane", 30, "对线期前半（0:30 到 2:00）"),
+    Stage("lane2", 120, "对线期后半和第二轮野区（2:00 到 3:30）"),
+    Stage("dragon", 210, "第一条龙前后（3:30 到 4:30）"),
+    Stage("mid", 270, "对线期结束之后（4:30 到 9:30）"),
+    Stage("late", 570, "十分钟的龙和之后（9:30 到 13:00）"),
+    Stage("close", 780, "后期：拿龙、推高地、终结比赛（13:00 起）"),
+]
+
+
+def stage_at(g: float) -> Stage:
+    """The stage game time `g` is briefed for: the one it is in, or the one that begins within `BRIEF_LEAD_S`."""
+    return [x for x in STAGES if x.start - BRIEF_LEAD_S <= g or x is STAGES[0]][-1]
+
+
 @dataclass
 class Said:
-    """One thing the coach said, and the game time it said it at."""
+    """One thing the coach said, and the game time it said it at: a call, or (with `stage`) that stage's briefing, a point a line."""
 
     g: float
     call: str
+    stage: str | None = None
+
+
+def due(g: float, said: list[Said]) -> Stage | None:
+    """The stage a briefing is owed for at game time `g`: the one `g` is briefed for, unless the player has had it."""
+    stage = stage_at(g)
+    return None if any(x.stage == stage.key and x.g < g for x in said) else stage
 
 
 @dataclass
@@ -230,22 +322,33 @@ def load(video_id: str, role: str | None = None) -> Game:
     return Game(video_id, role or guess_role(video_id, hero), hero, [h["hero"] for h in first["allies"]], [h["hero"] for h in first["enemies"]], states)
 
 
-def turn(game: Game, i: int, said: list[Said], since_t: float | None = None) -> str:
-    """What the coach is told at state `i`: the match, what it said lately, and every state after video time `since_t` up to this one (by default the last `EVERY_S`). Nothing from later."""
+def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None) -> str:
+    """What the coach is told at state `i`: the match, the stage and what it said lately, and every state after video time `since_t` up to this one (by default the last `EVERY_S`). Nothing from later. With `brief`, the request for that stage's briefing."""
     now = game.states[i]
     g = now["g"]
     first = game.since(i, now["t"] - EVERY_S if since_t is None else since_t)
     role = K.ROLE_NAME.get(game.role or "", "位置未知")
-    lines = [f"对局：玩家用{game.hero or '未知英雄'}（{role}）。我方：{'、'.join([*game.allies, game.hero or ''])}。敌方：{'、'.join(game.enemies)}。", ""]
-    lately = [x for x in said if g - MEMORY_S <= x.g < g][-MEMORY_N:]
+    lines = [f"对局：玩家用{game.hero or '未知英雄'}（{role}）。我方：{'、'.join([*game.allies, game.hero or ''])}。敌方：{'、'.join(game.enemies)}。"]
+    named = now["s"].get("lane_names")  # the same all game: said once here, not on every row
+    if named:
+        river = {v["pit"]: k for k, v in (now["s"].get("river") or {}).items()}
+        lines.append(f"这一局上路是{named['top']}，下路是{named['bot']}" + "".join(f"，{river[pit]}在{where}" for pit, where in (("river_top", "上河道"), ("river_bot", "下河道")) if pit in river) + "。")
+    stage = stage_at(g)
+    told = next((x for x in reversed(said) if x.stage == stage.key and x.g < g), None)
+    lines += ["", f"现在的阶段：{stage.name}。" + ("这个阶段你讲过的要点：" if told else "这个阶段还没有讲解。")]
+    if told:
+        lines += [f"- {x}" for x in told.call.splitlines()]
+    lately = [x for x in said if x.stage is None and g - MEMORY_S <= x.g < g][-MEMORY_N:]
     if lately:
-        lines += ["你之前的提醒："] + [f"- {clock(x.g)} {x.call}" for x in lately] + [f"（上一句是 {g - lately[-1].g:.0f} 秒前说的）", ""]
+        lines += ["", "你之前的提醒："] + [f"- {clock(x.g)} {x.call}" for x in lately] + [f"（上一句是 {g - lately[-1].g:.0f} 秒前说的）", ""]
     else:
-        lines += ["你之前的提醒：最近两分钟没有。", ""]
+        lines += ["", "你之前的提醒：最近两分钟没有。", ""]
     lines.append(f"游戏时间 {clock(game.states[first]['g'])} 到 {clock(g)} 每一秒的战局（{i - first + 1} 行，最后一行是现在）：")
     for k in range(first, i + 1):  # the events of the last minute are the same list from row to row: once, on the last
         row = game.states[k]["s"]
-        lines.append(json.dumps(row if k == i else {a: b for a, b in row.items() if a != "last_minute"}, ensure_ascii=False, separators=(",", ":")))
+        lines.append(json.dumps({a: b for a, b in row.items() if a != "lane_names" and (k == i or a != "last_minute")}, ensure_ascii=False, separators=(",", ":")))
+    if brief:
+        lines += ["", f"这一次要写阶段讲解：「{brief.name}」。在 brief 里写这个阶段{game.hero or '这个英雄'}（{role}）怎么打，最多 {BRIEF_MAX} 条，按规则里“阶段讲解”一节；提醒照常决定。"]
     return "\n".join(lines)
 
 
@@ -270,14 +373,14 @@ class Coach:
                 self.client = anthropic.Anthropic(timeout=TIMEOUT_S, max_retries=1)  # the environment, or `ant auth login`
         return self.client
 
-    def parts(self, game: Game, i: int, said: list[Said], since_t: float | None = None) -> tuple[str, str]:
-        """What the model is told at state `i`: the rules and the guide, the same all game, then the states since video time `since_t`."""
+    def parts(self, game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None) -> tuple[str, str]:
+        """What the model is told at state `i`: the rules and the guide, the same all game, then the states since video time `since_t` (and, with `brief`, the request for that stage's briefing)."""
         guide, _ = K.digest(game.role or K.GENERAL, game.hero)
-        return RULES + guide, turn(game, i, said, since_t)
+        return RULES + guide, turn(game, i, said, since_t, brief)
 
-    def request(self, game: Game, i: int, said: list[Said], since_t: float | None = None) -> dict:
+    def request(self, game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None) -> dict:
         """The call to the model for state `i`, as its SDK takes it. What never changes within a game comes first."""
-        fixed, now = self.parts(game, i, said, since_t)
+        fixed, now = self.parts(game, i, said, since_t, brief)
         if self.provider == "openai":
             return {
                 "model": self.model,
@@ -318,8 +421,8 @@ class Coach:
         text = next((b.text for b in resp.content if b.type == "text"), "")
         return {"text": text, "model": resp.model, "usage": usage, "stopped": resp.stop_reason if resp.stop_reason in ("refusal", "max_tokens") else None}
 
-    def tick(self, game: Game, t: float, said: list[Said], span_s: float = EVERY_S) -> dict:
-        """What the coach says at video time `t`, from every state of the `span_s` before it. `said` gains the call when there is one."""
+    def tick(self, game: Game, t: float, said: list[Said], span_s: float = EVERY_S, brief: bool | None = None) -> dict:
+        """What the coach says at video time `t`, from every state of the `span_s` before it. `said` gains the call when there is one, and the stage's briefing when one was written. `brief`: ask for the briefing (True), do not (False), or ask when the player has not had this stage's (None)."""
         i = game.at(t)
         if i is None:
             return {"t": t, "error": "no_state", "message": "这一刻视频里还没有对局"}
@@ -328,9 +431,10 @@ class Coach:
         first = game.states[game.since(i, since_t)]
         out: dict = {"t": now["t"], "g": now["g"], "clock": clock(now["g"]), "model": self.model, "span": {"states": i - game.since(i, since_t) + 1, "from_t": first["t"], "from_clock": clock(first["g"])}}
         said[:] = [x for x in said if x.g < now["g"]]  # after a jump back, what was said later was not said yet
+        stage = stage_at(now["g"]) if brief else None if brief is False else due(now["g"], said)
         started = time.monotonic()
         try:
-            got = self._send(self.request(game, i, said, since_t))
+            got = self._send(self.request(game, i, said, since_t, stage))
         except Exception as e:  # noqa: BLE001  every failure becomes a line in the coach's column, never a dead page
             return out | _failure(e, self.model) | {"latency_s": round(time.monotonic() - started, 2)}
         out["latency_s"] = round(time.monotonic() - started, 2)
@@ -343,22 +447,35 @@ class Coach:
         try:
             a = json.loads(got["text"])
             call = str(a["call"]).strip()
+            fact = str(a.get("fact") or "").strip().rstrip("，,。.！!：:")
             speak = bool(a["speak"]) and bool(call)
-            cited = [str(c).strip().strip("[]") for c in a["cards"]]
-        except (ValueError, KeyError, TypeError):
+            cited = _ids(a["cards"])
+            points = [(str(x.get("text") or "").strip(), _ids(x.get("cards") or [])) for x in (a.get("brief") or [] if stage else [])][:BRIEF_MAX]
+        except (ValueError, KeyError, TypeError, AttributeError):
             return out | {"error": "bad_answer", "message": "模型的回答读不出来" + ("（输出被截断）" if got["stopped"] == "max_tokens" else "")}
         _, index = K.digest(game.role or K.GENERAL, game.hero)
         out |= {
             "speak": speak,
+            "fact": fact if speak else "",
             "call": call if speak else "",
             "read": str(a.get("read", "")).strip(),
             "urgency": a.get("urgency") if a.get("urgency") in ("now", "soon", "info") else "info",
-            "cards": [K.shown(index[c]) for c in dict.fromkeys(cited) if c in index],
-            "unknown_cards": [c for c in dict.fromkeys(cited) if c not in index],
+            "cards": [K.shown(index[c]) for c in cited if c in index],
+            "unknown_cards": [c for c in cited if c not in index],
         }
         if speak:
-            said.append(Said(now["g"], call))
+            said.append(Said(now["g"], f"{fact}，{call}" if fact else call))
+        if stage:  # a point stands on a card of the guide, or it is not shown: the briefing is what the coaches taught
+            kept = [{"text": text, "cards": [K.shown(index[c]) for c in ids if c in index]} for text, ids in points if text and any(c in index for c in ids)]
+            out["brief"] = {"stage": stage.key, "name": stage.name, "points": kept, "dropped": sum(bool(text) for text, _ in points) - len(kept), "missing": str(a.get("missing") or "").strip()}
+            if kept:
+                said.append(Said(now["g"], "\n".join(x["text"] for x in kept), stage.key))
         return out
+
+
+def _ids(cards) -> list[str]:
+    """Card ids as the model wrote them, without brackets and without repeats."""
+    return list(dict.fromkeys(str(c).strip().strip("[]") for c in cards))
 
 
 def _failure(e: Exception, model: str) -> dict:

@@ -161,15 +161,16 @@ def test_a_dead_enemy_is_not_missing_and_one_back_from_the_dead_is_at_his_base_u
             assert lady.alive.v is False and lady.alive.src == "hud.portraits" and lady.respawn_in_s.v == 7.0
             assert li.alive.v is True and s.derived["alive_count"] == {"ally": 5, "enemy": 4}  # a game is five a side, whatever was read of the roster
             b = S.brief(s)
-            assert b["enemies"][0] == {"hero": "米莱狄", "dead": True, "respawn_in_s": 7.0} and b["alive_count"] == {"ally": 5, "enemy": 4}
+            assert b["enemies"][0] == {"hero": "米莱狄", "died": 1, "dead": True, "respawn_in_s": 7.0} and b["alive_count"] == {"ally": 5, "enemy": 4}  # died: the deaths followed so far, this one included
             assert "unseen_s" in b["enemies"][1] and "dead" not in b["enemies"][1]
             lady.alive.conf = 0.7  # named with less confidence: the coach is told so
-            assert S.brief(s)["enemies"][0] == {"hero": "米莱狄", "dead": True, "respawn_in_s": 7.0, "sure": False}
+            assert S.brief(s)["enemies"][0] == {"hero": "米莱狄", "died": 1, "dead": True, "respawn_in_s": 7.0, "sure": False}
     s = fu.state(140.5, clean(140.5), None, {})
+    assert S.brief(s)["enemies"][0]["died"] == 1 and "died" not in S.brief(s)["enemies"][1]  # back, and the death still counts; 李信 has not died
     gone = [e for e in s.recent_events if e.type is EventType.ENEMY_MISSING]
     assert [e.actors for e in gone] == [[6]]  # 李信 went missing; 米莱狄 was dead, and has not been back for long enough to be missing
     assert s.derived["enemies_missing"] == [{"hero": "李信", "unseen_s": 28.5}] and s.derived["alive_count"] == {"ally": 5, "enemy": 5}
-    assert s.derived["back_for_s"] == {"5": 7.5} and S.brief(s)["enemies"][0] == {"hero": "米莱狄", "pos": None, "revived_s": 7.5}  # back at game 113, and it is 120.5
+    assert s.derived["back_for_s"] == {"5": 7.5} and S.brief(s)["enemies"][0] == {"hero": "米莱狄", "died": 1, "pos": None, "revived_s": 7.5}  # back at game 113, and it is 120.5
     fu.minimap(frame(141.0, [("enemy", "米莱狄", 0.9, 0.1)]))
     s = fu.state(141.0, clean(141.0), None, {})
     assert "back_for_s" not in s.derived and S.brief(s)["enemies"][0]["zone"]  # seen again: an ordinary sighting

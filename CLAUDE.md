@@ -27,6 +27,10 @@ order and which parts exist.
 - `uv run hok serve` is the coach's page (`hok.web`, `hok.coach`): a recorded
   game plays, its state goes by, and every few seconds the model is asked for a
   call with the state of every second since it last asked, and nothing later.
+  A call is an action, with the fact that set it off: a fact alone is not
+  said. As each stage of the game begins the coach also writes a briefing of
+  how the player's hero and role play it; a point of it that rests on no card
+  is dropped. What the coach knows of a hero comes from the cards only.
   The rules and the role's guide go first in the request and must stay
   byte-for-byte the same from call to call (the API caches them); anything that
   changes goes in the user message.
@@ -80,6 +84,11 @@ order and which parts exist.
   teleport's picture, the scoreboard). A reader of a HUD element says whether
   the element is on screen, and what was read under a panel is not a reading:
   the portraits of the dead "vanished" and teammates "died" under each one.
+- Some of a thing's colour at its place is not the thing: in the minute before
+  a river monster comes, its countdown is printed over the pale icon in the
+  monster's own bright colour, and was read as the monster being there.
+- What the minimap does not draw is not guessed from memory of the game: which
+  buff is red was settled by looking at each buff in the main view.
 - A tower's minimap icon is its health bar: it empties from the top as the
   tower loses health, and a drained icon is a standing tower. Only plain map
   is a fallen one.

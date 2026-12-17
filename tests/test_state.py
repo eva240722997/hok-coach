@@ -104,6 +104,31 @@ def test_a_low_tower_is_listed_and_a_buff_is_taken_after_two_readings_with_its_c
     s = fu.state(40.0, clean(40.0), None, {})
     assert s.map.camps[0].alive.v is False and s.map.camps[0].respawn_in_s.v == 53.0
     assert [(e.type, e.game_time_s) for e in s.recent_events] == [(EventType.CAMP_TAKEN, 12.0)]
+    b = S.brief(s)
+    assert b["camps_back_in_s"] == {"ally_blue_buff": 53.0} and b["last_minute"] == ["0:12 ally_blue_buff taken"]  # the buff by its colour: the top one of the player's side is the blue
+
+
+def test_river_monsters_are_named_by_their_icon_and_the_lanes_by_the_river():
+    fu = fuser()
+    for t in range(30, 40):
+        fu.minimap(frame(t, sites={"river_top": "beast:away" if t != 35 else "dragon:away"}))  # one odd reading in ten
+        b = S.brief(fu.state(float(t), clean(float(t)), None, {}))
+        assert b["river"] == {"小龙": {"pit": "river_top", "state": "away"}}  # the gold icon is the Tyrant, whatever one frame says
+        assert b["lane_names"] == {"top": "发育路", "bot": "对抗路"}  # the marksmen's lane is beside the Tyrant
+    other = fuser()
+    other.minimap(frame(30, sites={"river_top": "dragon:alive"}))
+    b = S.brief(other.state(30.0, clean(30.0), None, {}))
+    assert b["river"] == {"大龙": {"pit": "river_top", "state": "alive"}} and b["lane_names"] == {"bot": "发育路", "top": "对抗路"}  # a player of the other side
+    assert S.label("near_enemy_buff_top") == "near_enemy_red_buff" and S.label("ally_camp_3") == "ally_camp_3"
+    assert {n: v["label"] for n, v in S.sites_pov().items() if v["kind"] == "buff"} == {"ally_buff_top": "ally_blue_buff", "ally_buff_bot": "ally_red_buff", "enemy_buff_top": "enemy_red_buff", "enemy_buff_bot": "enemy_blue_buff"}
+
+
+def test_the_lead_is_kills_and_towers():
+    fu = fuser()
+    for t in range(30, 36):
+        fu.minimap(frame(t, sites={"enemy_mid_1": "down"}))
+    s = fu.state(36.0, clean(36.0) | {"score": [7, 3]}, None, {})
+    assert S.brief(s)["lead"] == {"kills": 4, "towers": 1} and S.brief(s)["towers_down"] == ["enemy_mid_1"]
 
 
 def test_a_countdown_is_believed_once_it_ticks_down_with_the_clock():

@@ -120,3 +120,22 @@ def test_minion_dots_count_on_the_map_and_not_on_a_panel():
     panel = np.full((L.SIDE, L.SIDE), 80, np.int16)  # everything around the dot differs from the map
     assert L.read_minions(masks, [], changed=panel)["mid"]["ally"] == []
     assert L.read_minions(masks, [(x, y, 12.0)], changed=flat)["mid"]["ally"] == []  # inside an avatar
+
+
+def test_a_countdown_over_a_pale_river_icon_is_not_a_live_monster():
+    top = next(s for s in L.SITES if s.name == "river_top")
+
+    def read(**px) -> str | None:  # so many pixels of each colour at the pit
+        masks = {k: np.zeros((L.SIDE, L.SIDE), bool) for k in ("gold", "beige", "magenta", "lilac")}
+        for k, n in px.items():
+            view = masks[k][L._window(top)]
+            view[np.unravel_index(np.arange(n), view.shape)] = True
+        return L.read_site(top, masks)
+
+    assert read(gold=400, beige=30) == "beast:alive" and read(magenta=300, lilac=60) == "dragon:alive"
+    assert read(beige=240) == "beast:away" and read(lilac=400) == "dragon:away"
+    # the minute before it comes: its countdown, printed in its bright colour over the pale icon
+    assert read(gold=120, beige=100) == "beast:away" and read(gold=45, beige=200) == "beast:away"
+    assert read(magenta=95, lilac=270) == "dragon:away"
+    assert read(gold=160, beige=100) is None and read(gold=300, beige=300) is None  # between the two, and both in full: something lies over the place
+    assert read() is None

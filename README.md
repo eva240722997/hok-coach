@@ -155,7 +155,9 @@ Reads the layers under the avatars off the minimap twice a second and writes
 `minimap.json` next to the video: each tower as up, low (its icon drains with
 its health) or down, with the window in which it fell; camp and buff markers
 cleared and back, with the countdown before a buff returns; the two river
-monsters; minion dots per lane and the start of each wave. Scores are in
+monsters, which icon each pit shows (the gold one is the Tyrant, 小龙; the
+purple one the Overlord, 大龙) and whether it is there, away, or counting down;
+minion dots per lane and the start of each wave. Scores are in
 `docs/ARCHITECTURE.md` section 8.
 
 ```sh
@@ -190,6 +192,14 @@ score, the player's K/D/A, gold, respawn and cooldowns, and the events of the
 last minute. Without `deaths.json` the state is still built, and says of
 nobody but the player whether he is alive.
 
+The short form (`--at`, and what the coach reads) uses a player's names: 小龙
+and 大龙 by the icon in each pit; the red and the blue buff of each side (the
+minimap draws the four alike, so this goes by the place: a player sees his own
+red buff on the bottom side); which side lane is 发育路 and which 对抗路, by
+the side the 小龙 is on. It also says how the sides stand: the lead in kills
+and in towers, and how often each hero has died so far. The two teams' gold is
+not in it: the screen shows it only in the scoreboard panel, which is not read.
+
 ## The coach, on a recorded game
 
 ```sh
@@ -200,12 +210,23 @@ uv run hok coach <id> --at 6:40  # one call from the command line; --dry prints 
 The page plays a game that has a `state.jsonl`. Left: the video, a drawing of
 the state, and the state of each second as JSON. Right: the coach, asked every
 five seconds with the state of every second since it last asked and nothing
-later, answering with one short line or with silence, and naming the knowledge
-cards the line rests on. The model is `gpt-6.2-sol` and needs `OPENAI_API_KEY`; `--model
+later. It says two kinds of thing, and names the knowledge cards each rests on:
+
+- a call: what to do now, with the thing that set it off before it ("敌方刚掉
+  一人，叫婉儿一起抢中线"), or silence. A fact with nothing to do about it
+  is not a call;
+- a briefing, as each stage of the game begins (the opening, the two halves of
+  laning, the first dragon, after laning, the ten-minute dragon, closing): how
+  the player's hero and role play the stage, in up to six points, each resting
+  on a card, and what the knowledge base does not yet say about it.
+  `uv run hok coach <id> --at 0:10 --brief` prints one.
+
+The coach weighs how the sides stand (kills, towers, who is alive, who keeps
+dying) before it speaks. The model is `gpt-6.2-sol` and needs `OPENAI_API_KEY`; `--model
 claude-opus-5-5` asks Claude instead and needs a Claude API sign-in (`ant auth
 login`, or `ANTHROPIC_API_KEY`). The state and the role's guide are sent as
-text, the video is not. With the default model a call takes 2 to 3 s and a
-16-minute game asked every 5 s costs about $1.3.
+text, the video is not. With the default model a call takes 3 to 5 s (7 to 9
+with a briefing) and a 16-minute game asked every 5 s costs about $2.
 
 ## Teaching videos and articles: transcript and cards
 

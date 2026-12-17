@@ -58,6 +58,16 @@
   .now.idle .now-call { color: var(--dim); font-size: 16px; font-weight: 400; }
   .now.stale .now-call { color: var(--dim); }
   .now-read { font-size: 12.5px; color: var(--dim); }
+  .fact { color: var(--dim); font-weight: 500; }
+  .brief { flex: none; max-height: 40%; overflow-y: auto; padding: 9px 14px 11px; border-bottom: 1px solid var(--line); background: #121a25; }
+  .brief[hidden] { display: none; }
+  .brief h3 { font-size: 12.5px; margin: 0 0 5px; color: var(--accent); font-weight: 600; display: flex; gap: 8px; align-items: baseline; }
+  .brief h3 span { color: var(--dim); font-weight: 400; }
+  .brief ol { margin: 0; padding-left: 20px; }
+  .brief li { font-size: 14px; margin: 4px 0; }
+  .brief .cards { margin-top: 2px; }
+  .brief .card-chip { font-size: 11px; max-width: 48%; }
+  .brief .missing { font-size: 12px; color: #c9a86a; margin-top: 6px; }
   .feed { flex: 1; overflow-y: auto; padding: 6px 0; }
   .item { padding: 8px 14px; border-bottom: 1px solid #1c2430; }
   .item .head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--dim); }
@@ -107,6 +117,7 @@
   <section class="panel" id="coach">
     <div class="panel-head"><h2>教练</h2><span id="coachStats" class="dim"></span><span class="spacer"></span><label class="dim"><input type="checkbox" id="onlyCalls"> 只看提醒</label></div>
     <div id="now" class="now idle"><div class="now-clock"></div><div class="now-call">选一局对局，按播放开始</div><div class="now-read"></div></div>
+    <div id="brief" class="brief" hidden></div>
     <div id="feed" class="feed"></div>
   </section>
 </main>
@@ -174,6 +185,7 @@ async function loadVideo(keepTime) {
   Object.keys(st.stats).forEach(k => st.stats[k] = 0);
   $("stream").innerHTML = ""; $("feed").innerHTML = "";
   setNow(null);
+  showBrief(null);
   showStats();
   if (!keepTime) { video.src = `/media/${id}`; video.currentTime = Math.max(0, st.times[0] - 2); }
   drawMap(null);
@@ -248,24 +260,13 @@ function show(r) {
       s.calls++;
       const u_ = r.urgency === "now" ? "now_" : r.urgency;
       el.className = "item";
-      el.innerHTML = `<div class="head"><span class="clk">${esc(when)}</span><span class="urg ${u_}">${URG[r.urgency] || ""}</span><span>${meta}</span></div><div class="text">${esc(r.call)}</div><div class="read">${esc(r.read)}</div>`;
-      const cards = document.createElement("div"); cards.className = "cards";
-      for (const c of r.cards || []) {
-        const b = document.createElement("button"); b.className = "card-chip"; b.textContent = "依据：" + c.title; b.title = c.id;
-        b.onclick = () => {
-          const old = el.querySelector(`.card-box[data-id="${c.id}"]`);
-          if (old) { old.remove(); return; }
-          const box = document.createElement("div"); box.className = "card-box"; box.dataset.id = c.id;
-          box.innerHTML = `<div>${esc(c.advice)}</div>` + (c.quote ? `<div class="by">教练原话：<q>${esc(c.quote)}</q></div>` : "") + `<div class="by">${esc(c.by)} · ${esc(c.id)}` + (c.link ? ` · <a href="${esc(c.link)}" target="_blank" rel="noopener">跳到视频里这句话</a>` : "") + `</div>`;
-          el.appendChild(box);
-        };
-        cards.appendChild(b);
-      }
+      el.innerHTML = `<div class="head"><span class="clk">${esc(when)}</span><span class="urg ${u_}">${URG[r.urgency] || ""}</span><span>${meta}</span></div><div class="text">${line(r)}</div><div class="read">${esc(r.read)}</div>`;
+      const cards = chips(el, r.cards);
       for (const id of r.unknown_cards || []) { const b = document.createElement("span"); b.className = "card-chip bad"; b.textContent = id; b.title = "知识库里没有这个编号，已去掉"; cards.appendChild(b); }
       if (!(r.cards || []).length && !(r.unknown_cards || []).length) { const b = document.createElement("span"); b.className = "dim"; b.textContent = "只凭战局，没有引用知识库"; cards.appendChild(b); }
       el.appendChild(cards);
       setNow(r);
-      if ($("speakOn").checked && "speechSynthesis" in window) { const say = new SpeechSynthesisUtterance(r.call); say.lang = "zh-CN"; say.rate = 1.15; speechSynthesis.cancel(); speechSynthesis.speak(say); }
+      if ($("speakOn").checked && "speechSynthesis" in window) { const say = new SpeechSynthesisUtterance((r.fact ? r.fact + "，" : "") + r.call); say.lang = "zh-CN"; say.rate = 1.15; speechSynthesis.cancel(); speechSynthesis.speak(say); }
     } else {
       s.quiet++;
       el.className = "item quiet";
@@ -273,8 +274,44 @@ function show(r) {
     }
   }
   feed.prepend(el);
+  if (r.brief) {  // the stage's briefing: pinned above the calls, and noted among them
+    showBrief(r.brief, r.clock);
+    const note = document.createElement("div"); note.className = "item quiet";
+    note.innerHTML = `<span class="head"><span class="clk">${esc(r.clock)}</span> 阶段讲解</span> <span class="read">· ${esc(r.brief.name)}：${r.brief.points.length} 条` + (r.brief.dropped ? `，${r.brief.dropped} 条没有卡片依据，没显示` : "") + `</span>`;
+    feed.prepend(note);
+  }
   while (feed.children.length > 300) feed.lastChild.remove();
   showStats();
+}
+
+const line = r => (r.fact ? `<span class="fact">${esc(r.fact)}，</span>` : "") + esc(r.call);  // what happened, then what to do about it
+
+function chips(host, cards) {  // the cards a line rests on; a click shows the coach's own words under `host`
+  const row = document.createElement("div"); row.className = "cards";
+  for (const c of cards || []) {
+    const b = document.createElement("button"); b.className = "card-chip"; b.textContent = "依据：" + c.title; b.title = c.id;
+    b.onclick = () => {
+      const old = host.querySelector(`.card-box[data-id="${c.id}"]`);
+      if (old) { old.remove(); return; }
+      const box = document.createElement("div"); box.className = "card-box"; box.dataset.id = c.id;
+      box.innerHTML = `<div>${esc(c.advice)}</div>` + (c.quote ? `<div class="by">教练原话：<q>${esc(c.quote)}</q></div>` : "") + `<div class="by">${esc(c.by)} · ${esc(c.id)}` + (c.link ? ` · <a href="${esc(c.link)}" target="_blank" rel="noopener">跳到视频里这句话</a>` : "") + `</div>`;
+      host.appendChild(box);
+    };
+    row.appendChild(b);
+  }
+  return row;
+}
+
+function showBrief(b, at) {
+  const box = $("brief");
+  box.hidden = !b; box.innerHTML = "";
+  if (!b) return;
+  box.innerHTML = `<h3>这个阶段怎么打<span>${esc(b.name)} · ${esc(at)} 写的</span></h3>`;
+  const ol = document.createElement("ol");
+  for (const pt of b.points) { const li = document.createElement("li"); li.textContent = pt.text; li.appendChild(chips(li, pt.cards)); ol.appendChild(li); }
+  box.appendChild(ol);
+  if (!b.points.length) box.insertAdjacentHTML("beforeend", `<div class="dim">知识库里没有找到这个阶段能用的卡片。</div>`);
+  if (b.missing) box.insertAdjacentHTML("beforeend", `<div class="missing">知识库还没讲到：${esc(b.missing)}</div>`);
 }
 
 function setNow(r) {
@@ -282,7 +319,7 @@ function setNow(r) {
   const box = $("now");
   box.className = "now " + (r ? (r.urgency === "now" ? "now_" : r.urgency) : "idle");
   box.querySelector(".now-clock").textContent = r ? `${r.clock} · ${URG[r.urgency] || ""}` : "";
-  box.querySelector(".now-call").textContent = r ? r.call : "按播放开始，教练每隔几秒看一次战局";
+  box.querySelector(".now-call").innerHTML = r ? line(r) : "按播放开始，教练每隔几秒看一次战局";
   box.querySelector(".now-read").textContent = r ? r.read : "";
 }
 
@@ -302,7 +339,10 @@ function drawMap(s) {
   for (const path of Object.values(st.game.lanes)) { g.beginPath(); path.forEach(([x, y], k) => { const [px, py] = P(x, y); k ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke(); }
   g.lineWidth = 6; g.strokeStyle = "#16283a"; g.beginPath(); g.moveTo(...P(0.1, 0.9)); g.lineTo(...P(0.9, 0.1)); g.stroke();
   if (!s) { g.fillStyle = "#8592a5"; g.font = "22px sans-serif"; g.textAlign = "center"; g.fillText("对局还没开始", W / 2, W / 2); return; }
-  const down = new Set(s.towers_down || []), low = new Set(s.towers_low || []), up = new Set(s.camps_up || []);
+  const down = new Set(s.towers_down || []), low = new Set(s.towers_low || []), up = new Set(s.camps_up || []), back = s.camps_back_in_s || {};
+  const river = Object.fromEntries(Object.entries(s.river || {}).map(([k, v]) => [v.pit, { name: k, state: v.state }]));
+  const note = (text, x, y, color) => { g.fillStyle = color; g.font = "12px -apple-system, 'PingFang SC', sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, x, y); };
+  if (s.lane_names) { note(s.lane_names.top, ...P(-0.005, 0.5), "#6d7b8e"); note(s.lane_names.bot, ...P(1.005, 0.5), "#6d7b8e"); }
   for (const [name, site] of Object.entries(st.game.sites)) {
     const [x, y] = P(site.x, site.y), team = name.startsWith("ally") ? "#45c486" : name.startsWith("enemy") ? "#f0625d" : "#b08cf0";
     g.lineWidth = 2;
@@ -310,12 +350,20 @@ function drawMap(s) {
       const r = site.kind === "base" ? 11 : 7;
       if (down.has(name)) { g.strokeStyle = "#3a4656"; g.strokeRect(x - r, y - r, 2 * r, 2 * r); }
       else { g.fillStyle = team; g.fillRect(x - r, y - r, 2 * r, 2 * r); if (low.has(name)) { g.strokeStyle = "#ffb347"; g.lineWidth = 3; g.strokeRect(x - r - 3, y - r - 3, 2 * r + 6, 2 * r + 6); } }
-    } else if (site.kind === "river") {
-      const alive = Object.entries(s.river || {}).some(([k, v]) => k.startsWith(name) && v === "alive");
-      g.beginPath(); g.arc(x, y, 9, 0, 7); alive ? (g.fillStyle = "#b08cf0", g.fill()) : (g.strokeStyle = "#4a3f66", g.stroke());
+    } else if (site.kind === "river") {  // 小龙 is the gold icon, 大龙 the purple one
+      const m = river[name], color = !m ? "#4a3f66" : m.name === "大龙" ? "#b77cf5" : m.name === "小龙" ? "#e8c04a" : "#8592a5";
+      g.beginPath(); g.arc(x, y, 10, 0, 7);
+      m && m.state === "alive" ? (g.fillStyle = color, g.fill()) : (g.globalAlpha = 0.6, g.strokeStyle = color, g.stroke(), g.globalAlpha = 1);
+      if (m) note(m.name + (m.state.startsWith("in ") ? " " + Math.round(parseFloat(m.state.slice(3))) + "s" : ""), x, y + 21, color);
+    } else if (site.kind === "buff") {
+      const red = site.label.includes("red"), color = red ? "#ff5a4d" : "#4da3ff", here = up.has(site.label);
+      g.beginPath(); g.arc(x, y, 8, 0, 7);
+      here ? (g.fillStyle = color, g.fill()) : (g.globalAlpha = 0.6, g.strokeStyle = color, g.stroke(), g.globalAlpha = 1);
+      note(red ? "红" : "蓝", x, y + 1, here ? "#0d1016" : color);
+      if (back[site.label] !== undefined) note(Math.round(back[site.label]) + "s", x, y + 18, color);
     } else {
-      g.beginPath(); g.arc(x, y, site.kind === "buff" ? 6 : 4, 0, 7);
-      up.has(name) ? (g.fillStyle = "#d9c26a", g.fill()) : (g.strokeStyle = "#3a4656", g.stroke());
+      g.beginPath(); g.arc(x, y, 4, 0, 7);
+      up.has(site.label) ? (g.fillStyle = "#d9c26a", g.fill()) : (g.strokeStyle = "#3a4656", g.stroke());
     }
   }
   const heroes = [...(s.enemies || []).map(h => [h, "#f0625d", false]), ...(s.allies || []).map(h => [h, "#45c486", false]), ...(s.me ? [[s.me, "#45c486", true]] : [])];
@@ -337,7 +385,9 @@ function drawMap(s) {
     g.fillStyle = "#0d1016"; g.fillText(h.hero.slice(0, 1), x, y + 1); g.globalAlpha = 1;
   }
   g.fillStyle = "#8592a5"; g.font = "13px sans-serif"; g.textAlign = "right";
-  g.fillText(`${s.game_time}  ${s.score.ally ?? "?"} : ${s.score.enemy ?? "?"}`, W - 10, 16);
+  const towers = (s.lead || {}).towers;
+  g.textBaseline = "alphabetic";
+  g.fillText(`${s.game_time}  ${s.score.ally ?? "?"} : ${s.score.enemy ?? "?"}` + (towers ? `  塔 ${towers > 0 ? "+" : ""}${towers}` : ""), W - 10, 16);
   const gone = (list, me) => [...(list || []).filter(h => h.dead), ...(me && me.alive === false ? [me] : [])].map(h => `${esc(h.hero)}${h.sure === false ? "?" : ""}${h.respawn_in_s !== undefined ? " " + Math.round(h.respawn_in_s) + "s" : ""}`);  // "?": one of that side is dead, which one is not sure
   const theirs = gone(s.enemies), ours = gone(s.allies, s.me), n = s.alive_count;
   $("deadInfo").innerHTML = !n ? "这局没有读阵亡信息" : `<b>${n.ally} 打 ${n.enemy}</b>` + (theirs.length ? ` · 敌方阵亡：<span class="e">${theirs.join("、")}</span>` : "") + (ours.length ? ` · 我方阵亡：<span class="a">${ours.join("、")}</span>` : "");

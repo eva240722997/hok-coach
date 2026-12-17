@@ -60,6 +60,14 @@ def test_the_coach_is_told_every_second_since_it_last_asked_never_after(guide):
     assert "state-of-61" not in text and "这句还没说" not in text
     assert "- 0:30 去河道" in text and "（上一句是 1 秒前说的）" in text
     assert "玩家用澜（打野）" in text and "敌方：李信" in text
+    assert "现在的阶段：对线期前半（0:30 到 2:00）。这个阶段还没有讲解。" in text and "这一次要写阶段讲解" not in text
+    taught = A.turn(g, i, [A.Said(25.0, "先清线\n再去河道", "lane"), A.Said(59.0, "回来清线"), A.Said(5.0, "出门的要点", "open")], brief=A.stage_at(60.0))
+    assert "这个阶段你讲过的要点：\n- 先清线\n- 再去河道\n" in taught and "出门的要点" not in taught  # the briefing of this stage, not of the one before
+    assert "- 0:59 回来清线" in taught and "0:25" not in taught  # a briefing is not listed among the calls
+    assert taught.endswith("这一次要写阶段讲解：「对线期前半（0:30 到 2:00）」。在 brief 里写这个阶段澜（打野）怎么打，最多 6 条，按规则里“阶段讲解”一节；提醒照常决定。")
+    named = A.Game("pov_00000000", "jungle", "澜", ["瑶"], ["李信"], [{"t": 20.0, "g": 0.0, "m": "1", "s": brief(0, 0.5) | {"lane_names": {"top": "发育路", "bot": "对抗路"}, "river": {"小龙": {"pit": "river_top", "state": "away"}}}}])
+    head = A.turn(named, 0, [])
+    assert "这一局上路是发育路，下路是对抗路，小龙在上河道。" in head and "lane_names" not in head  # the same all game: said once, not on every row
     since = lambda t: [json.loads(x)["game_time"] for x in A.turn(g, i, [], t).splitlines() if x.startswith("{")]  # noqa: E731
     assert since(77.4) == ["0:58", "0:59", "1:00"] and since(80.0) == ["1:00"] and since(95.0) == ["1:00"]  # what came after the last question; never nothing, never the future
     assert len(since(0.0)) == A.SPAN_MAX_S  # and no more than a minute of it
@@ -87,23 +95,45 @@ def fake(answer: dict | None = None, stop: str = "end_turn", status: int = 200):
 
 
 def test_a_call_goes_out_cached_and_comes_back_checked(guide):
-    client, sent = fake({"read": "下河道大怪快刷新", "speak": True, "call": "清完中线去下河道", "urgency": "soon", "cards": ["[a-01]", "a-01", "zz-99"]})
+    client, sent = fake({"read": "小龙快刷新", "speak": True, "fact": "小龙 10 秒后刷新。", "call": "清完中线去下河道", "urgency": "soon", "cards": ["[a-01]", "a-01", "zz-99"]})
     said: list[A.Said] = [A.Said(100.0, "这句是之后说的")]
     out = A.Coach(client, model="claude-opus-5-5").tick(game(), 80.4, said, span_s=3.0)
     request, body = sent[0]
     assert request.url.path == "/v1/messages" and A.FALLBACK_BETA in request.headers["anthropic-beta"]
     assert body["model"] == "claude-opus-5-5" and body["fallbacks"] == "default" and "thinking" not in body
-    assert body["output_config"]["effort"] == "low" and body["output_config"]["format"]["schema"]["required"] == ["read", "speak", "call", "urgency", "cards"]
+    assert body["output_config"]["effort"] == "low" and body["output_config"]["format"]["schema"]["required"] == ["read", "speak", "fact", "call", "urgency", "cards", "brief", "missing"]
     (system,) = body["system"]
-    assert system["cache_control"] == {"type": "ephemeral"} and system["text"].startswith("你是《王者荣耀》的实时教练") and system["text"].endswith(K.digest("jungle", "澜")[0])
+    assert system["cache_control"] == {"type": "ephemeral"} and system["text"].startswith("你是《王者荣耀》的教练") and system["text"].endswith(K.digest("jungle", "澜")[0])
     assert "state-of-60" in body["messages"][0]["content"] and "state-of-61" not in json.dumps(body, ensure_ascii=False)
     assert "游戏时间 0:58 到 1:00 每一秒的战局（3 行" in body["messages"][0]["content"] and out["span"] == {"states": 3, "from_t": 78.0, "from_clock": "0:58"}  # the three seconds before 80.4
-    assert (out["clock"], out["speak"], out["call"], out["urgency"]) == ("1:00", True, "清完中线去下河道", "soon")
+    assert (out["clock"], out["speak"], out["fact"], out["call"], out["urgency"]) == ("1:00", True, "小龙 10 秒后刷新", "清完中线去下河道", "soon")  # what happened, then what to do about it
     assert [c["id"] for c in out["cards"]] == ["a-01"] and out["unknown_cards"] == ["zz-99"]  # a card that is not in the guide is not shown as one
     assert out["usage"] == {"input": 400, "cache_read": 30000, "cache_write": 0, "output": 90} and out["cost_usd"] == round((400 * 4 + 90 * 20 + 30000 * 0.2) / 1e6, 5)
-    assert said == [A.Said(60.0, "清完中线去下河道")]  # what was said after this moment is forgotten on a jump back
+    assert said == [A.Said(60.0, "小龙 10 秒后刷新，清完中线去下河道")]  # what was said after this moment is forgotten on a jump back
     again = A.Coach(client, model="claude-opus-5-5").request(game(), game().at(81.0), said)
-    assert again["system"] == [system] and "- 1:00 清完中线去下河道" in again["messages"][0]["content"]
+    assert again["system"] == [system] and "- 1:00 小龙 10 秒后刷新，清完中线去下河道" in again["messages"][0]["content"]
+
+
+def test_a_stage_is_briefed_once_and_every_point_stands_on_a_card(guide):
+    assert [A.stage_at(g).key for g in (0.0, 21.9, 22.0, 111.9, 112.0, 262.0, 569.0, 2000.0)] == ["open", "open", "lane", "lane", "lane2", "mid", "late", "close"]  # asked for a few seconds before the stage begins
+    assert A.due(60.0, []).key == "lane" and A.due(60.0, [A.Said(25.0, "讲过了", "lane")]) is None and A.due(60.0, [A.Said(5.0, "出门的", "open")]).key == "lane"
+    answer = {"read": "均势", "speak": False, "fact": "", "call": "", "urgency": "info", "cards": [], "missing": "澜一级学什么技能，知识库没有讲"}
+    answer["brief"] = [{"text": "大龙刷新前先清线", "cards": ["[a-01]", "a-03"]}, {"text": "这句没有依据", "cards": []}, {"text": "这句的编号不在手册里", "cards": ["zz-9"]}]
+    client, sent = fake(answer)
+    coach, said = A.Coach(client, model="claude-opus-5-5"), []
+    out = coach.tick(game(), 80.0, said)
+    assert "这一次要写阶段讲解：「对线期前半（0:30 到 2:00）」" in sent[0][1]["messages"][0]["content"]
+    assert out["brief"]["stage"] == "lane" and out["brief"]["missing"] == "澜一级学什么技能，知识库没有讲" and out["brief"]["dropped"] == 2  # a point with no card of the guide is not shown
+    assert [(x["text"], [c["id"] for c in x["cards"]]) for x in out["brief"]["points"]] == [("大龙刷新前先清线", ["a-01", "a-03"])]
+    assert said == [A.Said(60.0, "大龙刷新前先清线", "lane")] and out["speak"] is False
+    later = coach.tick(game(), 85.0, said)
+    assert "brief" not in later and "这一次要写阶段讲解" not in sent[1][1]["messages"][0]["content"]  # he has had it
+    assert "这个阶段你讲过的要点：\n- 大龙刷新前先清线" in sent[1][1]["messages"][0]["content"]
+    assert "brief" in coach.tick(game(), 70.0, said) and "这一次要写阶段讲解" in sent[2][1]["messages"][0]["content"]  # a jump back to before it: it was not said yet
+    assert "brief" not in coach.tick(game(), 80.0, [], brief=False) and "brief" in coach.tick(game(), 90.0, said, brief=True)  # and the command line asks or not as it is told
+    empty = A.Coach(fake(answer | {"brief": []})[0], model="claude-opus-5-5")
+    none: list[A.Said] = []
+    assert empty.tick(game(), 80.0, none)["brief"]["points"] == [] and none == []  # nothing written: asked again at the next tick
 
 
 def test_silence_a_refusal_and_a_failed_sign_in_are_each_said_plainly(guide):

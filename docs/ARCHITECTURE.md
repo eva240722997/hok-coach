@@ -399,6 +399,25 @@ clean map as the reference, and rules over time.
 - Camp and buff markers are orange on the global client and yellow on the
   mainland one. The countdown before a buff or a river monster comes back is
   read by the HUD digit reader and fitted to the moment of zero.
+- **Which river monster is which is read; which buff is which is not drawn.**
+  The pit with the gold icon holds the Tyrant (暴君, 小龙 to a player), the
+  one with the purple icon the Overlord (主宰, 大龙). The fusion takes what
+  most readings of a pit have said so far, and from the Tyrant's side names
+  the side lanes: the marksmen's lane (发育路) is beside it. The four buff
+  markers are drawn alike, so red and blue go by the place: a player sees his
+  own red buff on the bottom side of his jungle and the enemy's on the top
+  side of theirs. That was settled by looking at each buff in the main view
+  (the monster, and the icon of the target bar), not from memory of the game:
+  the memory said "the red buff is beside the marksmen's lane", which holds
+  for one side only.
+- **Some of a monster's colour at its pit is not the monster.** In the minute
+  before it comes, its countdown is printed over the pale icon in the
+  monster's own bright colour, and those digits were read as the monster being
+  there: the coach called the 小龙 at 3:35 of a game in which it came at
+  4:00. Measured at the 300 px map: the digits are up to 130 px of gold or 95
+  of magenta, a live beast 230 and more of gold, and under the dragon's digits
+  the pale icon still shows whole. The pale icon with digits over it now reads
+  as away, which also hands those frames to the digit reader.
 - Minion dots count only on a lane, outside avatars and tower icons, and where
   the surroundings are the map. The first dots near the own base give the wave
   starts.
@@ -666,13 +685,46 @@ What the model is given, and what it answers:
   without the quotes. Cards about a hero other than the player's are left out.
   23 000 to 55 000 characters, depending on the role.
 - The answer is JSON held to a schema: what matters most right now, whether to
-  speak, the line to say (20 characters at most), how urgent, and the ids of
-  the cards it rests on. Most ticks should be silence. An id that is not in the
-  guide is dropped and shown as dropped; a call with no card is marked as
-  resting on the state alone. Beside a call the page shows each card's advice
-  and the coach's own words, with the link to the second they were said.
-- It is told what the state does not hold (health, mana, levels, items, who
-  killed whom) and that top and bot are the minimap's, not clash and farm.
+  speak, the fact that set the call off (12 characters at most, or nothing),
+  the call itself, which is an action (16 at most), how urgent, and the ids of
+  the cards it rests on. An id that is not in the guide is dropped and shown
+  as dropped; a call with no card is marked as resting on the state alone.
+  Beside a call the page shows each card's advice and the coach's own words,
+  with the link to the second they were said.
+- **A call says what to do.** The first version's line could be a bare fact,
+  and the player's verdict on it was: "米莱狄进上野了": and the advice? (2026-12-17).
+  Asking for "a line that can be acted on" had not been enough at low effort,
+  so the fact and the action are two fields, and a call without an action is
+  not said.
+- **The coach teaches, it does not only watch the map.** The first version
+  spoke when the minimap changed, which is what the state mostly holds, and the
+  player found it "guidance based on pure minimap info": the cards about
+  skills, waves and trades were in the prompt and never came up. Two changes.
+  A card whose "when" is met (a game time, a condition) is now a reason to
+  speak by itself, map change or not. And a game is cut into the stretches the
+  guides cut it into (`STAGES`: the opening, the two halves of laning, the
+  first dragon, after laning, the ten-minute dragon, closing); a few seconds
+  before each begins the same call is also asked for a briefing of how the
+  player's hero and role play it: up to six points, the hero's own first, each
+  resting on at least one card. A point with no card of the guide is dropped
+  by the server, so the briefing is what the coaches taught. The answer also
+  names what the player would want to know and the knowledge base does not
+  say ("知识库没讲莱西奥一级学什么"), which tells him what to feed it next.
+  The briefing is pinned above the calls and given back to the model on later
+  ticks of the stage, so the calls build on it and do not repeat it.
+- **It weighs how the sides stand.** Each state says the lead in kills and in
+  towers, how many of each side are alive, and how often each hero has died
+  (from the portraits; the player's own from his K/D/A). The rules say what
+  ahead and behind change. The two teams' gold is not among these: the screen
+  shows it only in the scoreboard panel, which no reader reads, and the coach
+  is told so and told not to speak of gold leads.
+- It is told what the state does not hold (health, mana, levels, items, the
+  teams' gold, who killed whom, who lanes against whom), and it gets the
+  game's names: 小龙 and 大龙 by the icon in each pit, each side's red and
+  blue buff, and which side lane is 发育路.
+- A hero's skills, combos, builds and counters come from the cards only. The
+  model knows the game from elsewhere, and the rule is that it does not use
+  that for anything a card would have to say.
 - It is told how to read the dead: a hero marked `dead` is not missing and is
   left out of every count until he is back; `revived_s` is a hero back from the
   dead and not seen since, setting out from his base; `alive_count` is how many
@@ -708,6 +760,11 @@ explicit cache breakpoint (`prompt_cache_breakpoint` on the first message,
 `prompt_cache_options: {"mode": "explicit"}`), so the states of the moment
 are never written to the cache.
 
+With the rules for briefings and strength (2026-12-17) the fixed part is
+39 600 tokens for the jungle guide: a call is about $0.011 and 2.8 to 4.8 s,
+the call that also carries a briefing about $0.013 and 7 to 9 s (350 to 490
+tokens out), seven of them a game.
+
 The first call of a guide writes the cache: 3 to 13 s, and $0.04 to $0.10.
 The Claude path is checked against the SDK over a test transport only: no call
 has reached a Claude model. The costs are from the token counts of the answers
@@ -728,6 +785,19 @@ state knew dead enemies only as enemies out of sight. With the dead read
 (section 4, P3) the same stretch asked again (four calls, 8:24 to 8:39) reads
 "三打二" and calls the river monster at 8:24. One stretch of one game: it
 shows the reading reaches the model, not how often the calls are right.
+
+The second look (2026-12-17) is the one that changed what the coach is for,
+above. Asked again on the same game after the changes (seven calls): the
+opening briefing for the jungler is four points on where to start and whom to
+watch, and says the knowledge base has nothing on 澜's first skill or
+first clear, which is true: one card names him. At 2:04 it says to take the
+camp beside him and wait for the mid laner, on a card; at 3:34, one enemy down
+and the 小龙 26 s away, to call the mid laner to the mid wave, on two cards
+about lane priority before the dragon. For a marksman (莱西奥) the laning
+briefing is six points on trades, the back minions and level two, the river
+bird, and the enemy jungler at 1:20. Seven calls on two games show the shape
+is right. They do not show the advice is right: that is still the player's
+to judge.
 
 Review finds moments worth discussing by itself: deaths, lost objectives, long
 stretches away from where pros stand at that time, triggers that fired.
@@ -1037,6 +1107,33 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
   four teammates are dead at once; broadcast and spectator layouts, which draw
   the dead elsewhere.
 
+- **Measured: river monsters and buffs by name** (2026-12-17).
+
+  The river rule was changed after a wrong call, and checked three ways. On
+  the checked sheets (six sheets of the three games, looked at before this
+  change): river places 39 of 40 right, 38 before; towers, camps, buffs and
+  countdowns as before (405 of 406, 288 of 292, 106 of 106, 9 of 10). By a
+  rule of the game, no monster is there before the first one comes at 4:00:
+  frames reading "there" before 3:59 went from 20 to 2 over the three games
+  (the two are in the low-resolution game, at 3:52). And the frames with a
+  countdown read at a pit went from 459 to 937. The sheets were drawn before
+  the change and hold few frames of that minute, so the second check is the
+  one that bears on it; no new sheet was drawn. What is left: a pit read as
+  there for 3 s once in game 1 (7:19), and single frames of "away" during a
+  long stay of the 大龙 in game 3, which the fusion does not act on.
+
+  Which buff is which: twelve frames, one for each buff of each game at the
+  moment the player first stood beside it. Ten show the monster or the icon
+  of the target bar, and all ten fit the rule (own red on the bottom side,
+  enemy red on the top side); two show neither. All three games have the 小龙
+  in the upper river, so they are the same side of the map: that a player of
+  the other side sees the same layout rests on the view being turned with the
+  team (section 5), and has not been looked at in a video.
+
+  Each hero's deaths, counted from the portraits, at the end of the game: the
+  same numbers as the per-hero counts under "who is dead" below, and with the
+  same caveat.
+
 - **Rule violations as a free metric**: clock going backwards, kills
   decreasing, impossible jumps, banner and score disagreeing. Counted on every
   video with no labels needed; a rise means something broke.
@@ -1074,7 +1171,7 @@ no such problem, and practice or custom matches are the place to try live mode.
 | 1 | Segment + register + clock | Every provided video has a correct `timeline.json`. Built for player-view videos, including cut, sped-up and frozen commentary videos and several matches in one video (section 8) |
 | 2 | Teaching distillation | First playbook for your role from your teaching videos. Built: subtitle reader and transcripts for the twenty teaching videos (`hok subs`), card format and its check (`docs/CARDS.md`, `hok cards`), cards for all twenty videos and a playbook for each of the four roles plus a general one (`hok playbook`). Cards and playbooks are local files (`kb/cards/`, `kb/playbook/`), not in the repository |
 | 3 | Minimap | Ten hero tracks, towers, camps, objectives per game. Started first at the user's request. Built: finding the minimap in a video, hero detection, team and identity, and the layers under the avatars (towers with health state, camps, buffs, river monsters, minion waves: `hok map`), each scored on checked real frames (section 8). Not built: tracking through stacks, broadcast layouts |
-| 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player; the ten heroes; the player's respawn times; cooldowns on the global client; who is dead and for how long, off the portraits beside the minimap (`hok dead`, added 2026-12-16 when the coach was seen taking dead enemies for missing ones). **Stopped here by the user's decision (2026-12-16):** pop-up text, scoreboard details, shop and end screen are not built |
+| 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player; the ten heroes; the player's respawn times; cooldowns on the global client; who is dead and for how long, off the portraits beside the minimap (`hok dead`, added 2026-12-16 when the coach was seen taking dead enemies for missing ones); the river monsters and buffs by name, and a countdown over a river icon no longer read as the monster (2026-12-17). **Stopped here by the user's decision (2026-12-16):** pop-up text, scoreboard details, shop and end screen are not built |
 | 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. Built: `uv run hok state <id>` (`hok.state`) writes `state.jsonl`, one GameState a second, from `hud.json`, `minimap.json`, `timers.json` and the roster; `--at 6:40` prints one in a few lines. A state holds only what was read at its moment or before (an enemy off the map keeps its last place and the age of the sighting; a tower is down after five readings in a row, about 4 s after it fell; where the reader names one hero at two places the one beside its last place is taken, and a jump across the map counts once it is seen twice, which removed every there-and-back flicker in the three games and left 22, 87 and 34 jumps of a tracked hero to somewhere other than its base, unexplained; a countdown beside a camp or a pit counts once two readings fall by as much as the clock moved, after which the 24 countdowns believed in one game are the 24 of the reader's own summary, each within 2 s), except that the clock, score, K/D/A and gold are the readers' cleaned values and the game clock comes from a timeline fitted to the whole video. Checked against the readers' own outputs on the three games that have both readings: the kill events equal the final score and the player's own kills and deaths in all three (36-12, 22-10, 23-23), and the eleven tower falls of one game sit at the reader's own times. Not checked against hand-labelled frames. Lanes and pits are named as the minimap draws them (top, bot): the side, and so which is the clash lane, is not read. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |
 | 6 | Pro cases + review mode | Review report on one of your own games. Built ahead of it, at the user's request (2026-12-16): the coach in replay mode, section 7 |
 | 7 | Live | Spoken calls in a practice match |

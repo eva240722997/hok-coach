@@ -132,7 +132,8 @@ def create_app(coach: A.Coach | None = None) -> FastAPI:
         i = g.at(t)
         if i is None:
             raise HTTPException(409, "no game on screen yet at that time")
-        fixed, now = coach.parts(g, i, [x for x in said.get(session, []) if x.g < g.states[i]["g"]], t - min(max(span_s, 1.0), A.SPAN_MAX_S))
+        told = [x for x in said.get(session, []) if x.g < g.states[i]["g"]]
+        fixed, now = coach.parts(g, i, told, t - min(max(span_s, 1.0), A.SPAN_MAX_S), A.due(g.states[i]["g"], told))  # with the request for a briefing when the next tick would carry one
         return "\n".join([f"model: {coach.model}    effort: {coach.effort}", "", "======== 每次都变的部分（这几秒里每一秒的战局） ========", "", now, "", "======== 不变的部分（规则和知识库，模型会缓存） ========", "", fixed])
 
     return app

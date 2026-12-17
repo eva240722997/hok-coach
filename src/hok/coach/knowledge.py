@@ -2,7 +2,8 @@
 
 A study guide (`kb/playbook/<role>.md`) is written for a person: it carries every quote and
 a link to the second it was said. The coach is sent the same points in the same order,
-without the quotes: the card's id, its title, when it applies, what to do, and why. The
+without the quotes: the card's id, its title, whose hero it is about and against whom,
+when it applies, what to do, and why. The
 id is what the coach cites, and the quote behind it is looked up here to show the player.
 
 Nothing here depends on the clock or on the order of a dictionary: the text for a role
@@ -29,7 +30,8 @@ def _line(ids: list[str], found: dict[str, Card]) -> str:
     c = found[ids[0]]
     same = f"（同一点：{' '.join(ids[1:])}）" if len(ids) > 1 else ""
     parts = [f"[{c.id}] {c.title}"]
-    parts += [f"{name}：{said}" for name, said in (("何时", c.situation), ("做", c.advice), ("因", c.rationale), ("例外", "；".join(c.exceptions))) if said and said.strip()]
+    fields = (("英雄", "、".join(c.heroes)), ("对上", "、".join(c.vs_heroes)), ("何时", c.situation), ("做", c.advice), ("因", c.rationale), ("例外", "；".join(c.exceptions)))
+    parts += [f"{name}：{said}" for name, said in fields if said and said.strip()]
     return "｜".join(" ".join(p.split()) for p in parts) + same
 
 

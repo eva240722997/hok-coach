@@ -100,6 +100,9 @@ LANES = {
 LANE_REACH = 0.035  # a dot this far from a lane's path is on that lane
 DOT_AREA = (4, 150)  # px of a minion dot at SIDE; dots that touch come as one piece and count as one
 DOT_SPAN = 26
+BEAST_LIVE = 180  # px of gold at a river pit from which the beast is there: more than its countdown's digits can be
+BEAST_DIGITS = 150  # and up to which gold over the pale icon is a countdown
+DRAGON_PALE = 180  # px of lilac from which the dragon's pale icon is there, whatever is printed over it
 
 
 # ---- one frame ----
@@ -345,14 +348,18 @@ def read_site(site: Site, masks: dict[str, np.ndarray]) -> str | None:
         return "up" if gold >= need else "down" if gold <= none else None
     gold, beige = int(masks["gold"][win].sum()), int(masks["beige"][win].sum())
     magenta, lilac = int(masks["magenta"][win].sum()), int(masks["lilac"][win].sum())
-    # the pale icon and the bright one do not show together: both at once is something lying over the place
-    if gold >= 90 and magenta < 40 and beige < 150:
+    # In the minute before a monster comes, its countdown is printed over the pale icon in the monster's own bright
+    # colour: some bright colour is not a live monster. Measured on three games at SIDE: the digits are up to 130 px
+    # of gold and 95 of magenta, a live beast 230 and more of gold, a live dragon 190 and more of magenta, and under
+    # the dragon's digits the pale icon still shows whole (230 px and more of lilac; 135 at most beside a live one).
+    # The pale icon and the live one do not show together: both in full is something lying over the place
+    if gold >= BEAST_LIVE and magenta < 40 and beige < 150:
         return "beast:alive"
-    if magenta >= 80 and gold < 40 and lilac < 280:
+    if magenta >= 80 and gold < 40 and lilac < DRAGON_PALE:
         return "dragon:alive"
-    if beige >= 180 and lilac < 120 and gold < 60:
+    if lilac < 120 and ((beige >= 180 and gold < 60) or (beige >= 80 and 20 <= gold < BEAST_DIGITS)):
         return "beast:away"
-    if lilac >= 280 and beige < 120 and magenta < 40:
+    if lilac >= 220 and beige < 120 and magenta < 150:
         return "dragon:away"
     return None
 

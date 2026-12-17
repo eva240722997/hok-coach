@@ -66,6 +66,12 @@ MINION_CONF = 0.6  # the minion reader misses about a third of the dots it shoul
 SAME_KILL_S = 2.0  # the score and the player's own K/D/A change this close together for one kill
 BASE_R = 0.2  # this close to a base's corner of the map is "at the base"
 RIVER_HALF = 0.1  # x + y this close to 1 is the river: it runs corner to corner between the two halves
+# Which buff a place holds, in the player's view. The minimap draws the four markers alike; the main view shows the
+# monster (looked at in three games: the ten of twelve that could be seen all fit). The view is turned with the team,
+# so a player of either side sees his own red buff on the bottom side
+BUFFS = {"ally_buff_top": "ally_blue_buff", "ally_buff_bot": "ally_red_buff", "enemy_buff_top": "enemy_red_buff", "enemy_buff_bot": "enemy_blue_buff"}
+RIVER = {"beast": "小龙", "dragon": "大龙"}  # the gold icon is the Tyrant (暴君), the purple one the Overlord (主宰), in the words players use
+LANE_NAMES = ("发育路", "对抗路")  # the side lane on the Tyrant's side of the river, and the one on the Overlord's
 TRACK_S = 3.0  # a sighting this recent says where to look for the hero next
 JUMP = 0.15  # further than this from a sighting up to TRACK_S old is a jump: believed once it is seen twice
 CONFIRM = 0.08  # a second sighting this close to the first one after a jump confirms it
@@ -125,11 +131,19 @@ def area(x: float, y: float) -> str:
     return f"{'own' if d < 0 else 'enemy'}_side_{side}"
 
 
+def label(name: str) -> str:
+    """A place, or a zone beside one, under the name a player knows it by: which buff it is."""
+    for site, known in BUFFS.items():
+        if site in name:
+            return name.replace(site, known)
+    return name
+
+
 def sites_pov() -> dict[str, dict]:
     """Every tower, camp and pit of the minimap in the player's frame, for drawing a state."""
     from .minimap.layers import SITES  # here: it loads the picture libraries
 
-    return {s.name: {"x": round(s.x, 3), "y": round(1 - s.y, 3), "kind": s.kind} for s in SITES}
+    return {s.name: {"x": round(s.x, 3), "y": round(1 - s.y, 3), "kind": s.kind, "label": label(s.name)} for s in SITES}
 
 
 def lanes_pov() -> dict[str, list[list[float]]]:
@@ -240,6 +254,7 @@ class Roll:
         self.mates: dict[int, Down] = {}  # place in the teammates' row -> his death
         self.grey: dict[int, int] = {}  # place -> readings in a row its portrait has been grey (below zero: in colour)
         self.back: dict[str, tuple[float, float]] = {}  # hero -> when his last death was over (game s, video s)
+        self.died: Counter = Counter()  # hero -> deaths that are over
         self.read_g: float | None = None  # game time of the last frame taken in
         self.change = (0, 0, 0.0, 0.0)  # a number of portraits that differs from the number of deaths, for how many readings in a row, and since when (game s, video s)
         self.usual: dict[str, float] = {}  # enemy -> sum of the log of his share over every dead portrait so far: what the identifier says of a grey face whoever it is
@@ -249,6 +264,7 @@ class Roll:
         if d.who and d.shown():
             at = min(g, d.zero) if d.zero is not None else g
             self.back[d.who] = (at, t - (g - at))
+            self.died[d.who] += 1
 
     def feed(self, f: dict, shown: bool, on_map: dict[str, list[float]]) -> None:
         """Take in a frame. `shown`: the minimap, and so the portraits, are on screen. `on_map`: enemy -> video times he was lately seen on the map."""
@@ -376,6 +392,7 @@ class Fuser:
         self.sightings: dict[int, deque[float]] = {}  # slot -> the video times of its last sightings on the map
         self.roll: Roll | None = None  # who is dead, when the video has a deaths.json
         self.site: dict[str, tuple[str, float]] = {}  # last reading of a place and when
+        self.icons: dict[str, Counter] = {}  # river pit -> how often each of the two icons was read there
         self.run: dict[str, tuple[str, int, float]] = {}  # a place's current run of equal readings: value, length, start (game s)
         self.stable: dict[str, str] = {}  # the state a place has settled in
         self.fallen: dict[str, float] = {}  # tower -> game time it fell
@@ -420,6 +437,8 @@ class Fuser:
             if v is None:
                 continue
             self.site[name] = (v, t)
+            if ":" in v:
+                self.icons.setdefault(name, Counter())[v.split(":")[0]] += 1
             was = self.run.get(name)
             self.run[name] = (v, was[1] + 1, was[2]) if was and was[0] == v else (v, 1, g)
             value, n, since = self.run[name]
@@ -434,7 +453,7 @@ class Fuser:
                     continue
                 if kind == "river":
                     gone = value.endswith(":away")
-                    self.event(EventType.OBJECTIVE_TAKEN if gone else EventType.OBJECTIVE_SPAWNED, since, t, detail={"pit": name, "icon": value.split(":")[0]}, sources=["minimap"])
+                    self.event(EventType.OBJECTIVE_TAKEN if gone else EventType.OBJECTIVE_SPAWNED, since, t, detail={"pit": name, "icon": self.icon(name)}, sources=["minimap"])
                 elif value == "down":
                     self.event(EventType.CAMP_TAKEN, since, t, detail={"camp": name}, sources=["minimap"])
         for name, v in (f.get("count") or {}).items():
@@ -442,6 +461,10 @@ class Fuser:
         for lane, dots in (f.get("lanes") or {}).items():
             if dots["ally"] or dots["enemy"]:
                 self.lanes[lane] = (t, dots["ally"], dots["enemy"])
+
+    def icon(self, pit: str) -> str:
+        """Which river monster a pit holds: what most readings so far say. One odd reading in a game does not move the monster."""
+        return self.icons[pit].most_common(1)[0][0]
 
     def kill(self, team: Team, g: float, t: float, source: str, actor: int | None = None, victim: int | None = None) -> None:
         """A kill for `team`. The score and the player's own K/D/A both show the player's kills and deaths:
@@ -526,9 +549,8 @@ class Fuser:
             read = round(g - self.count[name].line[1], 1) if left is not None else 0.0
             kind = self.kinds.get(name, "tower")
             if kind == "river":
-                icon = v.split(":")[0]
                 stable = self.stable.get(name, v).endswith(":alive")
-                o = Objective(kind=f"{name}:{icon}", alive=_obs(stable, 0.8, age, "minimap"))
+                o = Objective(kind=f"{name}:{self.icon(name)}", alive=_obs(stable, 0.8, age, "minimap"))
                 if left is not None and left > 0 and not stable:
                     o.spawn_in_s = Obs(v=round(left, 1), conf=0.8, state=Vis.INFERRED, age_s=read, src="minimap.countdown")
                 objectives.append(o)
@@ -560,6 +582,10 @@ class Fuser:
         gone = [{"hero": hero, "unseen_s": round(t - self.seen[s][0], 1)} for (team, hero), s in self.slots.items() if s in self.missing and hero not in dead]
         if back_for:
             derived["back_for_s"] = back_for
+        if self.roll:
+            died = {str(slot): n for (team, hero), slot in self.slots.items() if slot != self.me and (n := self.roll.died[hero] + (hero in dead))}
+            if died:
+                derived["died"] = died  # the deaths followed so far, the one he is in included. The player's own are in his K/D/A
         if rolled:
             ours = sum(team is Team.ALLY for (team, hero) in self.slots if hero in dead) + (respawn is not None)
             derived["alive_count"] = {"ally": 5 - ours, "enemy": 5 - sum(team is Team.ENEMY for (team, hero) in self.slots if hero in dead)}
@@ -681,9 +707,12 @@ def brief(s: GameState) -> dict:
     """The same state in a few lines, for a reader that pays for every word: what is known, and how old it is."""
 
     back_for = s.derived.get("back_for_s") or {}
+    died = s.derived.get("died") or {}
 
     def hero(h: HeroState) -> dict:
         d: dict = {"hero": h.hero}
+        if str(h.slot) in died:
+            d["died"] = died[str(h.slot)]
         if h.alive.v is False and not h.is_self:  # dead: where he was last seen no longer says anything
             d["dead"] = True
             if h.respawn_in_s.v is not None:
@@ -694,7 +723,7 @@ def brief(s: GameState) -> dict:
             d |= {"pos": None, "revived_s": back_for[str(h.slot)]}
         elif h.pos.v:
             d["pos"] = [h.pos.v.x, h.pos.v.y]
-            d["zone"] = h.pos.v.zone or area(h.pos.v.x, h.pos.v.y)
+            d["zone"] = label(h.pos.v.zone or area(h.pos.v.x, h.pos.v.y))
             if h.pos.state is not Vis.SEEN:
                 d["unseen_s"] = h.pos.age_s
         else:
@@ -713,13 +742,27 @@ def brief(s: GameState) -> dict:
     out["enemies"] = [hero(h) for h in s.heroes if h.team is Team.ENEMY]
     name = {(t.team, t.lane, t.tier): f"{t.team.value}_{t.lane.value if t.lane else 'base'}{'' if t.lane is None else '_' + str(t.tier)}" for t in s.map.towers}
     out["towers_down"] = [name[t.team, t.lane, t.tier] for t in s.map.towers if t.alive.v is False]
+    lead = {}
+    if s.score.ally_kills.v is not None and s.score.enemy_kills.v is not None:
+        lead["kills"] = s.score.ally_kills.v - s.score.enemy_kills.v
+    if s.map.towers:
+        lead["towers"] = sum(t.alive.v is False and t.lane is not None for t in s.map.towers if t.team is Team.ENEMY) - sum(t.alive.v is False and t.lane is not None for t in s.map.towers if t.team is Team.ALLY)
+    if lead:
+        out["lead"] = lead  # above zero: the player's side is ahead by that many
     if s.derived.get("towers_low"):
         out["towers_low"] = s.derived["towers_low"]
-    out["camps_up"] = [c.id for c in s.map.camps if c.alive.v]
-    back = {c.id: c.respawn_in_s.v for c in s.map.camps if c.respawn_in_s.v is not None}
+    out["camps_up"] = [label(c.id) for c in s.map.camps if c.alive.v]
+    back = {label(c.id): c.respawn_in_s.v for c in s.map.camps if c.respawn_in_s.v is not None}
     if back:
         out["camps_back_in_s"] = back
-    out["river"] = {o.kind: ("alive" if o.alive.v else (f"in {o.spawn_in_s.v:g} s" if o.spawn_in_s.v is not None else "away")) for o in s.map.objectives}
+    out["river"] = {}
+    for o in s.map.objectives:
+        pit, _, icon = o.kind.partition(":")
+        known = RIVER.get(icon, pit)
+        out["river"][pit if known in out["river"] else known] = {"pit": pit, "state": "alive" if o.alive.v else (f"in {o.spawn_in_s.v:g} s" if o.spawn_in_s.v is not None else "away")}
+    tyrant = (out["river"].get(RIVER["beast"]) or {}).get("pit") or {"river_top": "river_bot", "river_bot": "river_top"}.get((out["river"].get(RIVER["dragon"]) or {}).get("pit"))
+    if tyrant:  # the marksmen's lane is the one beside the Tyrant
+        out["lane_names"] = dict(zip(("top", "bot") if tyrant == "river_top" else ("bot", "top"), LANE_NAMES))
     if s.map.lanes:
         out["lanes"] = {x.lane.value: {"front": x.front.v, "ally_groups": x.ally_minions.v, "enemy_groups": x.enemy_minions.v} for x in s.map.lanes}
     if s.derived.get("cooldowns_s"):
@@ -733,7 +776,7 @@ def brief(s: GameState) -> dict:
         elif e.type in (EventType.KILL, EventType.ASSIST):
             said = f"{e.team.value} {e.type.value}" + (f" by {who}" if who else "") + (f", {by_slot.get(e.victim)} died" if e.victim is not None else "")
         else:
-            what = e.detail.get("tower") or e.detail.get("camp") or e.detail.get("pit") or ""
+            what = RIVER.get(e.detail.get("icon")) or label(e.detail.get("tower") or e.detail.get("camp") or e.detail.get("pit") or "")
             said = f"{what} {e.type.value.split('_')[-1]}"
         events.append(f"{_clock(e.game_time_s)} {said}")
     out["last_minute"] = events

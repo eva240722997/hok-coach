@@ -247,11 +247,11 @@ def cmd_coach(args) -> int:
             return 1
         coach = agent.Coach(model=args.model, effort=args.effort)
         if args.dry:
-            fixed, now = coach.parts(game, i, [], game.states[i]["t"] - args.span)
+            fixed, now = coach.parts(game, i, [], game.states[i]["t"] - args.span, agent.stage_at(game.states[i]["g"]) if args.brief else None)
             print(f"model {coach.model}, effort {coach.effort}; rules and guide: {len(fixed)} characters (role {game.role or 'not known'}, hero {game.hero})\n")
             print(now)
             continue
-        out = coach.tick(game, game.states[i]["t"], [], args.span)
+        out = coach.tick(game, game.states[i]["t"], [], args.span, brief=args.brief)
         print(json.dumps(out, ensure_ascii=False, indent=1))
         if out.get("error"):
             return 1
@@ -513,6 +513,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam"], help="the player's role, when the video is not tagged with one")
             p.add_argument("--dry", action="store_true", help="print what the model would be sent, and do not call it")
             p.add_argument("--span", type=float, default=5.0, metavar="S", help="the model is given every state of this many seconds up to the moment (default 5)")
+            p.add_argument("--brief", action="store_true", help="also ask for the briefing of the stage the moment is in: how the player's hero and role play it")
         else:
             p.add_argument("--port", type=int, default=8791)
             p.add_argument("--open", action="store_true", help="open the page in the browser")
