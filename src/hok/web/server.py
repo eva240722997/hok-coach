@@ -12,7 +12,8 @@ states up to that time, so the page cannot hand it anything from later in the ga
 It listens on this machine only. The videos it plays are the user's study material and
 stay here; what goes to the model (OpenAI's, DeepSeek's or Anthropic's, by its name) is
 text: the state, and the guide of the player's role. When the page reads a call aloud
-in the coach's voice (`coach.voice`), the sentence goes to ElevenLabs.
+in the coach's voice (`coach.voice`), the sentence goes to the voice model on this
+machine (`hok voice`), or to ElevenLabs when one of its voices is chosen.
 
 Live use (`hok.live`): the page's 对局 menu also lists the phones and tablets adb sees.
 Choosing one and pressing 开始 watches its screen (watching only: no touch, no key, no
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import re
 import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -71,8 +73,18 @@ class Say(BaseModel):
 
 def create_app(coach: A.Coach | None = None, make=None, effort: str | None = None, voice: V.Voice | None = None, watch=None, live_lan: bool = False) -> FastAPI:
     """`coach` asks the model the server was started with; `make(model)` gives the coach for another model of the page's menu. `effort`: how hard every model thinks, each its own default when not given. `voice` says a call aloud. `watch(serial, record, model)` makes a live session; `live_lan`: a device's screen may also be started, stopped and seen from other machines."""
-    app = FastAPI(title="HoK coach", docs_url=None, redoc_url=None, openapi_url=None)
-    voice = voice or V.Voice()
+    voice = voice or V.Voices()
+    live: dict = {"session": None}
+
+    @asynccontextmanager
+    async def life(_app):
+        """When the coach ends, so do the things it started: the device being watched, and the voice model if the page's button started it."""
+        yield
+        if live["session"] is not None:
+            live["session"].stop()
+        getattr(voice, "close", lambda: None)()
+
+    app = FastAPI(title="HoK coach", docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
     coach = coach or A.Coach(effort=effort)
     make = make or (lambda model: A.Coach(model=model, effort=effort))
     coaches = {coach.model: coach}
@@ -81,7 +93,6 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
     said: dict[str, list[A.Said]] = {}
     lock = threading.Lock()
     watch = watch or (lambda serial, record, model: L.Session(serial, record, model=model))
-    live: dict = {"session": None}
     starting = threading.Lock()  # one device is watched at a time
 
     def here(request: Request) -> bool:
@@ -89,12 +100,15 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
         host = request.headers.get("host", "")
         return live_lan or host.rsplit(":", 1)[0] in LOCAL or host in LOCAL
 
-    def local(request: Request) -> None:
-        if not here(request):
-            raise HTTPException(403, "实时画面只能在运行教练的这台电脑上开关和观看（用 --live-lan 启动可以放开）")
+    def own_page(request: Request) -> None:
         origin = request.headers.get("origin")
         if origin and origin.split("://", 1)[-1] != request.headers.get("host"):  # another site's page, open in this machine's browser, asking in the player's name
             raise HTTPException(403, "not from the coach's own page")
+
+    def local(request: Request) -> None:
+        if not here(request):
+            raise HTTPException(403, "实时画面只能在运行教练的这台电脑上开关和观看（用 --live-lan 启动可以放开）")
+        own_page(request)
 
     def video(video_id: str):
         if not ID.fullmatch(video_id):
@@ -253,13 +267,27 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
     def voice_status():
         return voice.status()
 
+    @app.post("/api/voice/start")
+    def voice_start(request: Request):
+        """Starts the voice model on this machine. The page's button; the model loads behind, and `/api/voice` says how far it is."""
+        own_page(request)
+        try:
+            return voice.start()
+        except V.VoiceError as e:
+            return JSONResponse({"error": e.error, "message": e.message}, status_code=e.status)
+
+    @app.post("/api/voice/stop")
+    def voice_stop(request: Request):
+        own_page(request)
+        return voice.stop()
+
     @app.post("/api/voice/say")
     def say(req: Say):
         try:
             audio, took = voice.say(req.text, req.voice)
         except V.VoiceError as e:
             return JSONResponse({"error": e.error, "message": e.message}, status_code=e.status)
-        return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store", "X-Voice-Chars": str(took["chars"]), "X-Voice-Cost": str(took["cost_usd"] or 0), "X-Voice-Seconds": str(took["latency_s"])})
+        return Response(audio, media_type=took.get("type") or "audio/mpeg", headers={"Cache-Control": "no-store", "X-Voice-Chars": str(took["chars"]), "X-Voice-Cost": str(took["cost_usd"] or 0), "X-Voice-Seconds": str(took["latency_s"])})
 
     @app.post("/api/coach/tick")
     def tick(req: Tick):
@@ -308,4 +336,4 @@ def serve(port: int = PORT, model: str = A.MODEL, effort: str | None = None, ope
         import webbrowser
 
         threading.Timer(1.0, webbrowser.open, [f"http://127.0.0.1:{port}"]).start()
-    uvicorn.run(create_app(A.Coach(model=model, effort=effort), effort=effort, voice=V.Voice(model=voice_model), live_lan=live_lan), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(create_app(A.Coach(model=model, effort=effort), effort=effort, voice=V.Voices(eleven=V.Voice(model=voice_model)), live_lan=live_lan), host="127.0.0.1", port=port, log_level="warning")

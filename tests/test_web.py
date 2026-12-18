@@ -144,13 +144,23 @@ class Loud:
         self.said = []
 
     def status(self):
-        return {"ready": True, "why": "", "voices": [{"id": "v1", "name": "老陈", "zh": True}], "voice": "v1"}
+        return {"ready": True, "why": "", "voices": [{"id": "v1", "name": "老陈", "zh": True}], "voice": "v1", "local": {"state": "off"}}
 
     def say(self, text, voice=None):
         if not text.strip():
             raise V.VoiceError("empty", "没有要说的话", 400)
         self.said.append((text, voice))
         return b"mp3", {"chars": len(text), "cost_usd": 0.0008, "latency_s": 0.4}
+
+    def start(self):
+        if self.said and self.said[-1] == "no-uv":
+            raise V.VoiceError("no_uv", "找不到 uv，启动不了本地语音", 503)
+        self.said.append("start")
+        return self.status() | {"local": {"state": "starting"}}
+
+    def stop(self):
+        self.said.append("stop")
+        return self.status() | {"local": {"state": "off"}}
 
 
 def test_the_page_gets_a_call_as_sound_and_reads_only_the_main_line_unless_asked(site):
@@ -165,9 +175,38 @@ def test_the_page_gets_a_call_as_sound_and_reads_only_the_main_line_unless_asked
     bad = client.post("/api/voice/say", json={"text": "  "})
     assert (bad.status_code, bad.json()) == (400, {"error": "empty", "message": "没有要说的话"})
     page = client.get("/").text
-    assert 'id="speakOn"' in page and 'id="speakRead"' in page and 'id="voice"' in page
+    assert 'id="speakOn"' in page and 'id="speakRead"' in page and 'id="voice"' in page and 'id="voiceGo"' in page and 'id="watch"' in page
     assert '$("speakRead").checked && r.read ? [r.read] : []' in page  # the explanation is said only when its box is ticked
     assert "brief" not in page[page.index("async function say(") : page.index("async function say(") + 900]  # a stage's briefing is never read out
+
+
+def test_the_pages_button_starts_and_stops_the_voice_model_and_another_sites_page_cannot():
+    loud = Loud()
+    client = TestClient(server.create_app(Quiet(), voice=loud))
+    local = client.get("/api/voice").json()["local"]
+    assert local["state"] == "off"
+    assert client.post("/api/voice/start").json()["local"] == {"state": "starting"}
+    assert client.post("/api/voice/stop", headers={"origin": "http://testserver"}).json()["local"] == {"state": "off"}
+    assert client.post("/api/voice/start", headers=AWAY).status_code == 200  # the page opened from the home network may: a model is not a screen
+    assert loud.said == ["start", "stop", "start"]
+    for path in ("/api/voice/start", "/api/voice/stop"):
+        assert client.post(path, headers={"origin": "http://evil.example"}).status_code == 403
+    assert loud.said == ["start", "stop", "start"]
+    loud.said.append("no-uv")
+    r = client.post("/api/voice/start")
+    assert (r.status_code, r.json()) == (503, {"error": "no_uv", "message": "找不到 uv，启动不了本地语音"})
+
+
+def test_when_the_coach_ends_the_voice_model_it_started_ends_with_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(V, "VOICES", tmp_path / "voice")
+    monkeypatch.setattr(V, "LOG", tmp_path / "voice" / "service.log")
+    monkeypatch.setattr(V, "STOP_S", 0.2)
+    voices = V.Voices(V.LocalVoice(command=["sleep", "30"]))
+    with TestClient(server.create_app(Quiet(), voice=voices)) as client:
+        assert client.post("/api/voice/start").json()["local"]["state"] == "starting"
+        started = voices.local.proc
+        assert started.poll() is None
+    assert started.wait(5) is not None and voices.local.proc is None
 
 
 def test_the_page_uses_nothing_a_browser_keeps_for_https_and_localhost():

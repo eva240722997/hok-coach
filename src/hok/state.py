@@ -86,11 +86,15 @@ LANE_NAMES = ("发育路", "对抗路")  # the side lane on the Tyrant's side of
 CAMP_BACK_S = 70.0  # a small camp is back this long after it was taken (three games: 69 to 73 s from the reading that it went to the reading that it is back)
 BUFF_BACK_S = 90.0  # a buff (87 to 94 s)
 CAMPS_FIRST_S = 30.0  # every camp and buff first comes at this game time
+TOWERS_PROTECTED_S = 240.0  # until this game time the towers are protected. The player's word (2026-12-17: "before minute 4, tower has protection"), not a reading: neither the minimap nor the HUD draws it. In the three sample games no tower fell before 4:08, and two had lost some health before 4:00
 BACK_LATE_S = 6.0  # a camp still away this long after it was due was taken again unseen, or its marker is covered: the guess is dropped
 BACK_SURE_S = 6.0  # a camp must have stayed away this long before its return is reckoned: a marker read as gone for a few seconds comes back by itself
 WAVE_FIRST_S = 15.0  # a minion wave walks out of each base at this game time and every WAVE_EVERY_S after it (three games, all three lanes, within a second or two)
 WAVE_EVERY_S = 33.0
 WAVE_WALK_S = 18.0  # and is at the middle of its lane this long after (17 to 18 s on all three lanes, three games)
+ROLES_FROM_S = WAVE_FIRST_S + WAVE_WALK_S  # the first waves meet (0:33): from here an enemy seen on a lane is counted as on it
+ROLES_UNTIL_S = 240.0  # ...and until here: the coaches' cards call the first four minutes the laning phase ("前四分钟是抢线和支援阶段")
+ROLES_LEAD_S = 10  # a role is named when the best fit explains this many more seconds of sightings than the best fit that gives it to another hero. In three games every lead tried from 6 to 20 named the right two and never a wrong one; at 10 the mid laner was named by 0:52, 1:38 and 0:45 and the jungler by 1:42, 2:13 and 0:49
 WALK = 0.04  # fractions of the minimap a hero walks in a second (the player's median while moving, three games: 0.039 to 0.041)
 AROUND = 0.15  # a hero this close to the player is with him, or on him
 AT_SOURCE = 0.12  # a hero this close to a camp or a wave is at it
@@ -130,6 +134,43 @@ def _tower(name: str) -> tuple[Team, Lane | None, int]:
     if rest == ["base"]:
         return Team(team), None, 4
     return Team(team), Lane(rest[0]), int(rest[1])
+
+
+def _lane_of(zone: str | None) -> str | None:
+    """The lane a zone is on: the lane itself, or one of its towers."""
+    parts = (zone or "").split("_")
+    if len(parts) == 2 and parts[1] == "lane":
+        return parts[0]
+    if len(parts) == 4 and parts[0] == "near" and parts[2] in ("top", "mid", "bot") and parts[3].isdigit():
+        return parts[2]
+    return None
+
+
+def _roles(on_lane: dict[str, Counter], lead: float = ROLES_LEAD_S) -> dict[str, str]:
+    """Which of a side's five heroes is its mid laner and which its jungler, from the seconds each was seen on each lane.
+
+    A side holds its lanes one way: one hero in the middle, one alone on a side lane, two on the other, and the fifth,
+    who holds none, in the jungle. Every such fit is tried, and a fit explains the seconds its four laners were seen
+    on their own lanes. A role is named when the best fit explains `lead` more seconds than the best fit that gives
+    the role to someone else: an enemy is only seen where the player's side can see, so a quiet lane's holder and a
+    jungler who ganks a lot look alike for a while."""
+    heroes = list(on_lane)
+    if len(heroes) != 5:
+        return {}
+    best: dict[tuple[str, str], float] = {}  # (role, hero) -> the most seconds a fit with him in that role explains
+    for mid, jungle in itertools.permutations(heroes, 2):
+        rest = [h for h in heroes if h not in (mid, jungle)]
+        for alone in rest:
+            for one, two in (("top", "bot"), ("bot", "top")):
+                total = on_lane[mid]["mid"] + on_lane[alone][one] + sum(on_lane[h][two] for h in rest if h != alone)
+                for key in (("mid", mid), ("jungle", jungle)):
+                    best[key] = max(best.get(key, 0.0), total)
+    out = {}
+    for role in ("mid", "jungle"):
+        ranked = sorted(((v, h) for (r, h), v in best.items() if r == role), reverse=True)
+        if ranked[0][0] - ranked[1][0] >= lead:
+            out[role] = ranked[0][1]
+    return out
 
 
 def _zone(x: float, y: float, sites: dict[str, tuple[float, float]]) -> str | None:
@@ -459,6 +500,8 @@ class Fuser:
         self.seen: dict[int, tuple[float, float, float, float]] = {}  # slot -> (video t, x, y, conf)
         self.pending: dict[int, tuple[float, float, float, float]] = {}  # a sighting far from the last one, waiting to be seen again
         self.missing: set[int] = set()
+        self.on_lane: dict[str, Counter] = {hero: Counter() for (team, hero) in self.slots if team is Team.ENEMY}  # enemy -> lane -> whole seconds of the laning phase he was seen on it
+        self.counted = -1  # the last whole game second counted into `on_lane`
         self.sightings: dict[int, deque[float]] = {}  # slot -> the video times of its last sightings on the map
         self.roll: Roll | None = None  # who is dead, when the video has a deaths.json
         self.site: dict[str, tuple[str, float]] = {}  # last reading of a place and when
@@ -663,6 +706,15 @@ class Fuser:
                 )
             )
         derived: dict = {"minimap_shown": self.shown}
+        if ROLES_FROM_S <= g < ROLES_UNTIL_S and int(g) != self.counted:
+            self.counted = int(g)
+            for h in heroes:
+                lane = _lane_of(h.pos.v.zone) if h.team is Team.ENEMY and h.alive.v is not False and h.pos.v and h.pos.state is Vis.SEEN else None
+                if lane:
+                    self.on_lane[h.hero][lane] += 1
+        roles = _roles(self.on_lane)
+        if roles:
+            derived["enemy_roles"] = roles  # worked out, not read: which enemy holds the middle lane and which the jungle
         gone = [{"hero": hero, "unseen_s": round(t - self.seen[s][0], 1)} for (team, hero), s in self.slots.items() if s in self.missing and hero not in dead]
         if back_for:
             derived["back_for_s"] = back_for
@@ -796,9 +848,12 @@ def brief(s: GameState) -> dict:
 
     back_for = s.derived.get("back_for_s") or {}
     died = s.derived.get("died") or {}
+    role = {hero: r for r, hero in (s.derived.get("enemy_roles") or {}).items()}
 
     def hero(h: HeroState) -> dict:
         d: dict = {"hero": h.hero}
+        if h.team is Team.ENEMY and h.hero in role:
+            d["role"] = role[h.hero]
         if str(h.slot) in died:
             d["died"] = died[str(h.slot)]
         if h.alive.v is False and not h.is_self:  # dead: where he was last seen no longer says anything
@@ -833,6 +888,8 @@ def brief(s: GameState) -> dict:
     out["enemies"] = [hero(h) for h in s.heroes if h.team is Team.ENEMY]
     name = {(t.team, t.lane, t.tier): f"{t.team.value}_{t.lane.value if t.lane else 'base'}{'' if t.lane is None else '_' + str(t.tier)}" for t in s.map.towers}
     out["towers_down"] = [name[t.team, t.lane, t.tier] for t in s.map.towers if t.alive.v is False]
+    if s.game_time_s.v is not None and s.game_time_s.v < TOWERS_PROTECTED_S:
+        out["towers_protected_s"] = int(TOWERS_PROTECTED_S - s.game_time_s.v)  # hitting one now is not worth a call
     lead = {}
     if s.score.ally_kills.v is not None and s.score.enemy_kills.v is not None:
         lead["kills"] = s.score.ally_kills.v - s.score.enemy_kills.v
@@ -872,6 +929,14 @@ def brief(s: GameState) -> dict:
 
         if me.alive.v is not False and me.pos.age_s <= FRESH_S:
             out["near_me"] = {"allies": at(mine, Team.ALLY, AROUND), "enemies": at(mine, Team.ENEMY, AROUND)}
+        watch = []
+        for h in sorted((h for h in s.heroes if h.team is Team.ENEMY and h.hero in role), key=lambda h: role[h.hero]):  # the jungler first
+            d = {k: v for k, v in hero(h).items() if k != "pos" or v is None}
+            if me.alive.v is not False and h.alive.v is not False and h.pos.v and str(h.slot) not in back_for:
+                d["walk_to_me_s"] = round(math.dist(mine, (h.pos.v.x, h.pos.v.y)) / WALK)  # from where he was last seen
+            watch.append(d)
+        if watch:
+            out["watch"] = watch
         found = []
         for c in s.map.camps:
             wait = 0.0 if c.alive.v else c.respawn_in_s.v

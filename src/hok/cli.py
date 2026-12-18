@@ -308,6 +308,32 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_voice(args) -> int:
+    """The voice model on this machine (Qwen3-TTS): run it here until Ctrl-C, say how it is, or stop it. The page's button does the same."""
+    import os
+    import shutil
+
+    from .coach import voice as V
+
+    local = V.LocalVoice()
+    if args.what == "stop":
+        print("stopped" if local.stop()["state"] == "off" else "it did not stop")
+        return 0
+    state = local.state()
+    if args.what == "status" or state["state"] != "off":
+        print(f"{local.url}: {state['state']}" + (f" ({state['note']})" if state["note"] else "") + (f", {state['model']}" if state["model"] else ""))
+        for v in local.voices():
+            print(f"  {v['id']}  {v['name']}")
+        return 0
+    uv = shutil.which("uv")
+    if not uv:
+        print("uv is not on the PATH")
+        return 1
+    V.VOICES.mkdir(parents=True, exist_ok=True)
+    print(f"{local.url}  (the voices are the clips in {V.VOICES}; Ctrl-C stops it; the first run fetches the model)")
+    os.execv(uv, [uv, "run", "--script", str(V.SERVICE), "--port", local.url.rsplit(":", 1)[-1], "--voices", str(V.VOICES)])  # the program takes this one's place: its Ctrl-C is the model's
+
+
 def cmd_live(args) -> int:
     """A phone's or tablet's screen over adb: the devices, a look at one's screen, a recording of it. Watching only."""
     import subprocess
@@ -639,6 +665,10 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--open", action="store_true", help="open the page in the browser")
             p.add_argument("--voice-model", default="eleven_v4_turbo", help="the ElevenLabs model that reads a call aloud (ELEVENLABS_API_KEY; without the key the page uses the browser's voice)")
             p.add_argument("--live-lan", action="store_true", help="live mode: let the page opened from another machine start, stop and see a device's screen too (by default only this machine's browser may)")
+
+    p = sub.add_parser("voice", help="the voice model on this machine (Qwen3-TTS) that reads the coach's calls aloud: run it, say how it is, stop it")
+    p.add_argument("what", nargs="?", choices=["status", "stop"], help="status: how it is and its voices. stop: end it. Neither: run it here until Ctrl-C")
+    p.set_defaults(fn=cmd_voice)
 
     p = sub.add_parser("live", help="a phone's or tablet's screen over adb, watched and never touched: the devices, a look at one's screen, a recording of a game")
     p.add_argument("what", nargs="?", choices=["watch", "record"], help="watch: read the screen for a few seconds and say what arrives. record: record it into the library until Ctrl-C. Neither: list the devices")

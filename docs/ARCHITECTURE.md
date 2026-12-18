@@ -513,7 +513,38 @@ measured in the three sample games and not yet in a season file):
   return time, and every wave whose place is known, with the walk to it in a
   straight line at 0.04 of the map a second, the wait for it, and the heroes
   within 0.12 of it; ordered by the longer of the walk and the wait, the
-  first six. A dead player's walk starts at his base.
+  first six. A dead player's walk starts at his base;
+- how long the towers are still protected: until 4:00, on the player's word;
+- which enemy is the mid laner and which the jungler (`_roles`,
+  `derived["enemy_roles"]`). The screen names nobody's role. From 0:33, when
+  the first waves meet, to 4:00 each whole second an enemy is seen on a lane
+  or at one of its towers is counted for him and that lane. A side holds its
+  lanes one way: one hero in the middle, one alone on a side lane, two on the
+  other, and the fifth, who holds none, in the jungle. Every such fit of the
+  five is tried, and a fit explains the seconds its four laners were seen on
+  their own lanes. A role is named once the best fit explains 10 s more than
+  the best that gives the role to someone else, and keeps being worked out
+  until 4:00. The plain rule, that the jungler is the enemy least seen on a
+  lane, was too close in one game of three: an enemy shows only where the
+  player's side can see, and there a jungler who ganked twice had been seen
+  on lanes for 15 s and the holder of a quiet lane for 19.
+
+  | Game | Mid laner named at | Jungler named at | Right |
+  |---|---|---|---|
+  | 澜 | 0:52 | 1:42 | both |
+  | 莱西奥 | 1:38 | 2:13 | both |
+  | 李白 | 0:45 | 0:49 | both |
+  | 影 (read after the rule was fixed) | 1:15 | 1:15 | both |
+
+  No wrong hero was named for a second in any of them, at any lead tried from
+  6 to 20 s. Who is right was read by eye off a second-by-second chart of
+  where each enemy was seen, not off anything the game says. The fourth game
+  was run through the readers for this and none of its check sheets was
+  looked at. Not covered: a side that swaps lanes, and a game joined after
+  4:00, where nobody is named;
+- `watch`: the two of them as the enemies' own entries have them, and for one
+  who is alive and has been seen, the walk from where he was last seen to the
+  player. One unseen for longer than that walk has had time to arrive.
 
 ### Outputs per video
 
@@ -878,6 +909,59 @@ What followed from it:
   words the state does not give it. The rules were written and judged on the
   GPT model; nothing in them has been changed or judged for this one.
 
+Four rules from the player's word (2026-12-17). Each came from a call the page
+had just made, and each is a rule of the game that no reader gives the coach:
+
+- "before minute 4 ... tower has protection". Asked at 0:56 to 1:11 the coach
+  had said 点塔 and 压塔 three times, on a card whose coach spoke at 3:33 of his
+  own game. The state now says `towers_protected_s` until 4:00
+  (`state.TOWERS_PROTECTED_S`: the player's word, since neither the minimap nor
+  the HUD draws the protection; in the three sample games no tower fell before
+  4:08, and two had lost health before 4:00), and while it is there the rules
+  allow no call to hit a tower. A card that says to hit one waits.
+- "打什么野是根据我位置决定的 ... 前期是不该打这些野的 只能打小野": the coach had
+  sent a marksman to the red buff at 4:32. A buff is the jungler's. A player in
+  another role is not shown one in `farm` before 6:30 (`agent.LANER_BUFF_S`),
+  and the rules have him take small camps only, between waves. The time is
+  measured: in the three games every buff of the player's side that went
+  before 6:33 went with the jungler at it, and the first taken without him
+  went at 6:33, 9:05 and 11:52, each a red buff taken by the marksman. From
+  6:30 a buff is listed again and the call must carry the condition the cards
+  give ("打野让红就吃红区").
+- "我们随时都应该关注对面中野位置 并提高优先级 报点": where the enemy's mid laner
+  and jungler are comes before everything but a call to run from a lost fight.
+  Which two they are is worked out (P4, `state._roles`), and the state's
+  `watch` says of each where he is, for how long he has been off the map and
+  how long the walk from there to the player takes; the page shows the same
+  two lines above the calls every second, with no model asked. The call still
+  carries an action: the place is the `fact`.
+- "进对面野要看当前时间 队友状态 位置 对方位置 状态 等等": a step into the enemy's
+  jungle is called only when the time, the player's role, the teammates (alive,
+  beside him, on which side of the map) and the enemies (at the place, last
+  seen near it, the two watched ones, dead and for how long) all allow it, and
+  `read` says on what. This stands in the standing rules now; 极速刷钱 keeps
+  its own count of heads on top of it.
+
+Judged with `deepseek-flash` (2026-12-17, 47 questions, about $0.12 by the
+tool's own estimate):
+
+| Rule | Stretch | Before | After |
+|---|---|---|---|
+| Towers | 莱西奥 0:40 to 1:15 (the one complained of) | 3 calls to hit a tower | none in 8 |
+| Towers | 李白 3:05 to 3:40 (not looked at before) | | none in 8 |
+| Buffs | 莱西奥 4:18 to 4:50, 极速刷钱 (the one complained of) | "复活先打红buff再收野" | "复活后回发育路清线再打小野"; no buff in 6 calls |
+| Where the two are | 莱西奥 2:13 to 2:48 | | named in 5 of 8 calls, but "退回塔下" five times with the player two against two; he stayed, and after four of them made a kill |
+| Where the two are | 澜 3:30 to 4:05 and 李白 1:25 to 2:00 (not looked at before; after the fix below) | | named in 9 of 16 calls; sent away while not outnumbered: 0 |
+
+The first wording of the third rule had the coach call a retreat whenever one
+of the two came near. It now counts heads first, his group against the enemies
+beside him and the one arriving, and after one unheeded "退回塔下" reports
+places and numbers only: the player sees health and cooldowns, the coach does
+not. Not judged: the fourth rule on a stretch chosen for it (in the 澜 stretch
+the coach called for the enemy's red buff as their jungler showed on the far
+lane, and the player took it two seconds later), any of the four on the GPT
+model, and a game the rules were not written beside.
+
 The coach's voice (2026-12-17, at the user's request: "it only speak up for the
 main messaging", with an option to read out the explanation, and a switch to
 turn it on and off). The page says a call as it shows it:
@@ -891,9 +975,29 @@ turn it on and off). The page says a call as it shows it:
   seeking the video, and unticking 语音, stop it at once.
 - The game's own sound is turned down to three tenths while the coach talks
   and given back afterwards.
-- The voice is ElevenLabs' (`coach.voice`, the way the user's earlier projects
-  speak): the page posts a sentence to `/api/voice/say` and plays the MP3 that
-  comes back, so the key (`ELEVENLABS_API_KEY`) never reaches the page. The
+- The voice is a model on this machine (2026-12-17, the user: "change the
+  elevanlab to this", of Qwen3-TTS-12Hz-1.7B-Base). It runs as a program of its
+  own, `tools/qwen_voice.py`, with its own dependencies (`uv run --script`), so
+  that the coach's environment carries no speech model: mlx-audio and
+  `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16`, the MLX conversion of that
+  model (4.5 GB, fetched on the first start). Qwen's own package was not used:
+  on Apple Silicon it runs slower than speech and has no streaming. The Base
+  model has no voice of its own; it speaks in the voice of a clip, so each
+  `data/voice/<name>.wav` with its words in `<name>.txt` is a voice in the
+  menu. The service listens on 127.0.0.1:8793 only and refuses a request that
+  carries an Origin, names another host, or is not JSON.
+- The page's 本地语音 button starts and stops that program ("i should have a
+  button to start and stop the the models"): `/api/voice/start` and `/stop`,
+  which only the coach's own page may call. A model the coach started ends
+  with the coach; one started in a terminal (`uv run hok voice`) is stopped by
+  the button all the same. When the model the player started is ready its
+  voice is selected; while it is off its place in the menu is kept, so that a
+  paid voice is never the one fallen back to, and a sentence is then said by
+  the browser with a note to press the button.
+- ElevenLabs stays in the menu as a paid choice (`coach.voice`, the way the
+  user's earlier projects speak): the page posts a sentence to
+  `/api/voice/say` and plays the sound that comes back, so the key
+  (`ELEVENLABS_API_KEY`) never reaches the page. The
   model is `eleven_v4_turbo`, the one ElevenLabs' pages name for real-time use
   (about 100 ms to the first sound by their figure, Mandarin among its
   languages, $0.04 per 1 000 characters; read 2026-12-17), told the language is
@@ -906,8 +1010,8 @@ turn it on and off). The page says a call as it shows it:
 - A sentence is cut at 300 characters, only a voice of the account is used, and
   no more than 300 sentences are made in ten minutes: guards against a page
   gone wrong, since any device on the home network can reach the page.
-- Without a key, or when ElevenLabs fails, the browser's own voice says the
-  sentence, and the trouble is noted once in the coach's column.
+- Without a voice model or a key, or when either fails, the browser's own
+  voice says the sentence, and the trouble is noted once in the coach's column.
 
 Checked in Chrome with made-up calls and the two voices stood in for: nothing is
 said with the switch off; the main line alone; the explanation after it when
@@ -937,6 +1041,31 @@ by the list price):
   a right is answered with the same 401 as a wrong key (`missing_permissions`
   in the body). Such a key is not treated as refused: one that may speak and
   may not list voices speaks in the voice named by `HOK_VOICE`.
+
+The model on this machine, measured the same day (Apple M5 Max, 48 GB; the
+bf16 weights; one voice, a clip of the Mac's own 婷婷 voice made as a stand-in):
+
+| Sentence | First sound made after | Whole sentence back in | Takes to say |
+|---|---|---|---|
+| 2 characters, the first after loading | 0.89 s | 1.12 s | 1.2 s |
+| 6 characters | 0.17 s | 0.59 s | 1.8 s |
+| a call, 19 characters | 0.17 s | 1.49 s | 5.4 s |
+| a call, 23 characters | 0.18 s | 1.85 s | 6.5 s |
+| a call, 27 characters | 0.17 s | 1.91 s | 6.8 s |
+| an explanation, 41 characters | 0.18 s | 2.78 s | 10.2 s |
+
+- It makes speech about three and a half times as fast as it is said, and
+  costs nothing. From the button to ready took 7 s with the weights on disk.
+- The page waits for the whole sentence: through the page a call of 16
+  characters was ready to play 1.5 s after it was asked for, against 0.8 to
+  0.9 s from ElevenLabs. The first sound exists after 0.17 s, so sending the
+  sound as it is made would take over a second off; that is not built.
+- Not checked: how it sounds (the player's ear), a whole game of it, the
+  memory it holds, and the smaller weights (8-bit 3.1 GB, 4-bit 2.3 GB).
+- One fault was found by the first real run and by no test: the coach asked
+  the service to stop without the JSON type the service insists on, was
+  refused, and reported it stopped. The test's stand-in for the service now
+  refuses what the real one refuses.
 
 Measured on 2026-12-16 with real calls on the three games:
 
@@ -1576,10 +1705,12 @@ screen takes 0.1 to 0.7 s.
 
 **Not checked.** A game on the tablet, read live or recorded: none has been
 played yet. How late a picture is by the time it is read (the first one took
-0.54 s to arrive; that includes starting the server). Recording and watching
-one device at the same time (two encoders). A device turned while it is
-watched, and a pulled cable, beyond the made-up device of the tests. The
-voice during a live game.
+0.54 s to arrive; that includes starting the server). A device turned while
+it is watched, and a pulled cable, beyond the made-up device of the tests. The
+voice during a live game. Watching and recording the tablet at once was tried
+for nine seconds through the running coach: 42 pictures were read while scrcpy
+recorded, and a 1920x1200 file of the screen came into the library; a whole
+game of it has not been.
 
 **The session and the page** (`hok.live.session`, `hok.web`). The 对局 menu
 lists the devices under 实时. Choosing one puts its screen in the player's
@@ -1643,6 +1774,7 @@ those parts of the screen; they are a record of what is there, not a plan.
 | Knowledge base | YAML files in `kb/` | Readable and diffable by hand |
 | Reasoning | For the coach, OpenAI API (`openai` SDK, Responses) by default or Claude API (`anthropic` SDK); prompt caching, JSON held to a schema | Sections 6.3 and 7 |
 | Coach's page | FastAPI and uvicorn on 127.0.0.1, one HTML file, no build step | `hok.web` |
+| The coach's voice | Qwen3-TTS 1.7B Base on MLX (mlx-audio), a program of its own under `tools/`; ElevenLabs as the paid choice; the browser's voice last | `hok.coach.voice`, `hok voice`; section 7 |
 | A device's screen | adb and scrcpy's server, started for watching only; PyAV decodes the H.264 as it arrives | `hok.live.screen`; scrcpy 4 and 5 |
 | Reference data | Official hero, item and spell lists and avatars (`hok assets`); `kb/heroes.csv` maps them to global-version names | 140 heroes, 115 items, 12 spells, 140 avatars, 32 global icons that differ |
 

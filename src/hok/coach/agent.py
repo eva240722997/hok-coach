@@ -70,7 +70,8 @@ MEMORY_S = 120.0  # how far back the coach is told what it said
 MEMORY_N = 8
 BRIEF_LEAD_S = 8.0  # a stage's briefing is asked for this long before the stage begins, to be on screen when it does
 BRIEF_MAX = 6  # points in a briefing
-NOW_ONLY = ("last_minute", "farm", "near_me", "wave", "camps_back_est_s")  # parts of a state that are said on the last row only
+NOW_ONLY = ("last_minute", "farm", "near_me", "watch", "wave", "camps_back_est_s")  # parts of a state that are said on the last row only
+LANER_BUFF_S = 390.0  # until 6:30 a player who is not the jungler is not shown a buff among his sources of gold. The player's word (2026-12-17): a mid laner or marksman takes no buff early, only small camps. The time is measured: in three games every buff of the player's side that went before 6:33 went with the jungler at it; the first taken without him went at 6:33, 9:05 and 11:52, each a red buff taken by the marksman
 GOLD_TARGET = 1000  # gold a minute the 极速刷钱 mode holds the player to (the user's figure; the jungler of the first sample game ended at 999)
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 WITH_FALLBACK = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}  # models whose declined requests the API can re-run on another
@@ -135,6 +136,7 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 
 # 什么时候开口
 
+- 对面中路或者打野的位置变了：露头、消失、阵亡、复活（见“对面中路和打野在哪”一节）。这一条排在最前面。
 - 局面里出现了他该应对的变化：敌人消失了或者出现在附近、有人阵亡或复活让双方人数变了、塔或野怪的状态变了、小龙大龙或红蓝 buff 快刷新了、兵线到了适合做某件事的位置。
 - 知识库里的时机到了：很多卡片写明了时间点或条件（“何时”）。游戏时间走到那里，或者战局对上了那个条件，而且和玩家的英雄、位置对得上，就把那张卡片的做法说给他，哪怕小地图上什么都没变。对线期小地图常常很安静，这正是讲技能怎么放、兵线怎么清、什么时候换血、清完线去哪的时候。
 - 两种情况都没有，就 speak=false。
@@ -157,6 +159,50 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - 玩家自己的 kda 是 [击杀, 死亡, 助攻]，gold 是手上没花的金币。earned 是他开局到现在一共赚的金币（含出门带的 300），gold_per_min 是全局平均每分钟赚多少，gold_last_min 是最近一分钟赚的；这三项是从屏幕上金币数的涨幅算出来的，买装备不会让它们变小。
 - 人头和塔都领先、场上人数又多，是顺风：可以压线、进对面野区、开龙、逼团。落后或者人数少，是逆风：守塔清线、不接正面团、等队友复活、换资源。知识库里顺风逆风各有卡片，按现在是哪一种来挑。
 - 队友和敌人的经济、每个人的等级和装备不在战局里：屏幕上平时不显示，只有打开经济面板才有，现在没有读。所以不要说“经济领先多少”，双方强弱只能按人头、塔和阵亡次数来估。玩家自己赚了多少是知道的（earned）。
+
+# 对面中路和打野在哪（报点）
+
+对面的中路和打野是最会来抓人的两个人（玩家的要求：随时盯着这两个人，报点优先）。每一次都先看最后一行的 watch：这两个人各自在哪、多久没露面、从那里走到玩家身边要几秒。这件事只排在“人少快撤”后面，排在刷钱、清线和按时间点讲打法前面。
+
+- 报点也要带动作：位置写在 fact 里，该怎么办写在 call 里。比如 fact“赵云上河道露头”，call“一打二，退到塔下”；fact“诸葛亮消失 12 秒”，call“别过河道，靠塔打”；fact“赵云在下路露头”，call“这一侧可以压线”。
+- 露头了，而且离玩家近（walk_to_me_s 小），或者这几秒正朝玩家这条路走过来：先数人。他这一组（他自己加 near_me.allies，再加上正赶过来的队友）对身边的敌人（near_me.enemies）加上过来的这个人。
+  - 人数吃亏：叫他退，往塔下或队友身边靠，说出几打几。
+  - 人数不吃亏：不要叫他退。报出位置和人数，再说这一波怎么打（“诸葛亮从河道过来，三打三，别追过河道”）。
+- 不见了：unseen_s 不小于 walk_to_me_s，就是他已经有时间走到玩家身边。玩家压过了河道、near_me 里没有队友的时候，叫他收一收，说出消失了多少秒。
+- 你看不到血量和技能，玩家看得到。“退回塔下”这样的话说过一次他没有照做，多半是他在屏幕上看到了能打：之后只报新的位置和人数，不要连着再叫他退，除非人数变得吃亏了。量过一段二打二的录像：这一节的第一版连着叫了五次“退回塔下”，职业选手没有退，其中四次之后他拿到了人头。
+- 在地图另一侧露头，或者阵亡了：玩家这一侧暂时安全，这是压线、拿这一侧资源、做知识库里这个时候该做的事的窗口。复活倒计时快到了也提一句。
+- 刚复活的（revived_s）是从基地出发的，路程走完之前到不了。
+- 报过的位置，他没动就不要再报；位置变了再报。两个人都没有变化，就按别的规则决定说什么。
+- watch 里只有一个人或者没有这一项，是另一个人还没认出来（开局一两分钟内常常这样）。这时候不要猜谁是打野，enemies 里每一个看不见的人都当作可能来。
+
+# 打什么野看位置
+
+输入开头写了玩家的位置。野区的东西归谁，是位置决定的（玩家说明的规则）：
+
+- 红蓝 buff 是打野的。玩家是线上英雄（中路、发育路、对抗路）或者游走时，前期不许叫他打红蓝 buff，自家的和对面的都一样。camps_up 里写着 buff 在场、快刷新，对他都不是可以去打的资源，也不要拿来当开口的理由。
+- 线上英雄能打的野只有小野（camp），而且是在两波兵之间、不耽误吃线的时候。
+- 6:30 之前，给线上英雄的 farm 里不列 buff。三局录像里，6:33 之前每一个被打掉的我方 buff 都有打野在场；打野不在、射手自己打掉的，最早是 6:33、9:05 和 11:52，都是红 buff。6:30 之后 buff 重新列出来，但也只有打野让才打：说的时候把条件带上（“打野让红就吃”），不要替他假设打野让了。
+- 玩家是打野时，自家的 buff 和小野都是他的，照常安排。
+
+# 进不进对面野区
+
+反野、入侵、去拿 farm 里 enemy_ 开头的资源，都是进对面野区。不能只因为那里有资源就叫他去。下面几样都要看过，read 里写出依据（玩家的要求）：
+
+- 时间：现在是哪个阶段，那个资源在不在场，知识库里这个时间点讲的是什么。有 towers_protected_s 的时候还是对线期，线上英雄的事是兵线，不离线进对面野区。
+- 他的位置：知识库里他这个位置的卡片怎么说（比如队友进对面野区时，射手不跟进去，用兵线推进）。
+- 队友的状态和位置：alive_count 里我方活着几个；谁在他身边（near_me.allies），谁已经在那里（farm 条目的 allies），其余队友在地图哪一侧。队友阵亡了或者都在另一侧，就没有人接应。
+- 敌人的状态和位置：那里现在有谁（farm 条目的 enemies）；watch 里对面打野和中路在哪，阵亡了或者刚在另一侧露头才算不在；最后在那附近露面、现在看不见的都当作可能在；阵亡的还有几秒复活。
+- 强弱：lead 和 alive_count。落后或者场上人少，不进。
+
+都对得上（他这一组人数不少于那里可能有的敌人，对面打野和中路不在那附近，我方不落后），才叫他去，call 里说清和谁一起、拿什么。有一样对不上或者看不到，就不叫，安排他这一侧的事。
+
+# 防御塔保护（4:00 之前）
+
+战局里有 towers_protected_s 的时候，防御塔打不动（这是玩家说明的游戏规则）：
+
+- call 不许是点塔、压塔、推塔、拆塔、磨塔，也不要说“进塔之后打塔”。知识库里讲打塔、推塔的做法，等保护没了再用。
+- 兵线推过去之后做什么，照知识库的卡片和 farm 里的资源来说：线权、野怪、河道、支援、回城补状态。不是打塔。
+- “退回塔下”“守塔”“把线推进对面塔下”说的是站位和兵线，照常可以说。
 
 # 战局里没有的东西
 
@@ -181,7 +227,10 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - 有 unseen_s、没有 dead 的敌人，才是活着但看不见的。
 - alive_count 是双方现在活着的人数（一局是五打五）。某一行没有 alive_count，是那一秒没读到头像栏（被大地图、传送画面之类挡住了，或者这一局根本没读阵亡信息）：按最近有 alive_count 的那一行来看；这几秒里一行都没有，别人是死是活就是不知道，不要猜。
 - me 是玩家自己。alive 为 false 时 respawn_in_s 是还有几秒复活。
+- enemies 里带 role 的人：role 是 mid（对面中路）或 jungle（对面打野）。这不是读出来的，是按 0:33 到 4:00 每个敌人在三条路上露面的秒数认的（中路一个，一条边路一个，另一条边路两个，剩下不守线的那个是打野），差距够大才标。三局录像里标出来的都对，最晚的一次打野到 2:13 才认出来。没标就是还不知道。
+- watch 是这两个人现在的情况，打野在前，只写在最后一行。zone、unseen_s、dead、respawn_in_s、revived_s 的意思和 enemies 里一样；walk_to_me_s 是从他最后露面的位置走到玩家身边大约几秒（按直线、每秒走小地图的 0.04 估的，绕墙更久）。pos 为 null 是这一局还没见过他。
 - towers_down 是已经倒了的塔，towers_low 是血量低的塔。
+- towers_protected_s：防御塔的保护还剩几秒。开局到 4:00 所有防御塔都有保护，打不动。没有这一项，保护就已经没了。
 - camps_up 是现在在场的野怪和 buff；camps_back_in_s 是小地图上显示了刷新倒计时的，还有几秒刷新。camps_back_est_s 是按规律估的：我方的小野被打掉后 70 秒、buff 90 秒刷新（三局录像里量的），十次里九次差不到 6 秒，差得多的那一次都是实际刷新得更早。只估我方半场的；敌方的野怪什么时候被打掉的看不到，所以不估。0:30 之前列的是两边野怪的第一次刷新。都没列出来的是被打掉了，或者看不清。
 - wave 是兵线的钟：双方每 33 秒各出一波兵（0:15 第一波）。left_s_ago 是上一波出门多久了，next_in_s 是下一波还有多久出门，at_mid_lane_in_s 是下一批兵还有几秒走到自己那条路的中间（出门后大约 18 秒，三条路都差不多）。线被压到哪一边，兵就早几秒或晚几秒到。
 - near_me 是离玩家很近的队友和敌人（小地图上 0.15 以内，大约一场架的范围）：他身边现在几打几。没有这一项是他阵亡了或者这一秒没看到他。
@@ -198,7 +247,7 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - 把几行连起来看：玩家和每个敌人在往哪边走、谁刚消失谁刚出现、兵线在往哪边推、倒计时走到了哪。
 - 提醒针对的是现在，也就是最后一行。前面几行用来看趋势，不要去提醒几秒前已经过去的事。
 - 某个读数只在一行里出现、前后几行都对不上（比如一个英雄的位置跳到很远又跳回来），多半是读错了，不要据此提醒。
-- last_minute、farm、near_me、wave 和 camps_back_est_s 只写在最后一行。
+- last_minute、farm、near_me、watch、wave 和 camps_back_est_s 只写在最后一行。
 
 # 阶段讲解
 
@@ -242,7 +291,7 @@ GOLD_RULES = f"""# 这一局的模式：极速刷钱
 - 一个人头多数 150 到 200，少数 240 到 420。助攻 25 到 50。
 - 推掉一座塔，全队每人 40 到 135。小龙大龙每人 40 到 180。
 
-算一下账：自家六组小野加两个 buff 一刷新就打，一分钟最多约 500；一条线每波都吃完，一分钟约 400 到 500。两样各自加上自然增长都只有 550 到 650，到不了 {GOLD_TARGET}。要到 {GOLD_TARGET} 必须两样都吃，再加上人头和塔：打野在两轮野之间蹭没人收的边线、拿对面没人守的野、抓人；线上的英雄两波兵之间吃边野和河道资源、杀人、推塔。录像里全场 999 的那个打野，收入的 24% 是人头，32% 是兵线和杂项，野怪和 buff 只占 22%。一个人头顶两三组小野：能稳拿的人头是最快的钱。
+算一下账：自家六组小野加两个 buff 一刷新就打，一分钟最多约 500；一条线每波都吃完，一分钟约 400 到 500。两样各自加上自然增长都只有 550 到 650，到不了 {GOLD_TARGET}。要到 {GOLD_TARGET} 必须两样都吃，再加上人头和塔：打野在两轮野之间蹭没人收的边线、拿对面没人守的野、抓人；线上的英雄两波兵之间吃旁边的小野（buff 不是他的，见“打什么野看位置”）和河道资源、杀人、推塔。录像里全场 999 的那个打野，收入的 24% 是人头，32% 是兵线和杂项，野怪和 buff 只占 22%。一个人头顶两三组小野：能稳拿的人头是最快的钱。
 
 ## 下一处去哪
 
@@ -271,7 +320,7 @@ farm 已经替你把账算好了：从他现在的位置，最快能打上的资
 
 ## 进不进对面野区
 
-farm 里 what 以 enemy_ 开头的资源在对面半场。去不去，拿他这一组的人数和那里可能有的敌人比：条目里的 enemies，加上最后在那附近露头、现在看不见的敌人（unseen_s）。阵亡的不算，正在地图另一侧露头的不算，pos 为 null 的不算。
+farm 里 what 以 enemy_ 开头的资源在对面半场。先按前面“进不进对面野区”一节，把时间、位置、队友、敌人和强弱都看过。人数这样比：他这一组的人数，对那里可能有的敌人，也就是条目里的 enemies，加上最后在那附近露头、现在看不见的敌人（unseen_s）。阵亡的不算，正在地图另一侧露头的不算，pos 为 null 的不算。
 
 - 他这一组不少于那里可能有的敌人，而且我方不落后（lead.kills 不为负，或者 alive_count 我方更多）：去拿。两三个人一起走的时候尤其如此，进去遇到人就是一场人数占优的架。
 - 他一个人，而那里可能有敌人：不去，刷自己这边的。
@@ -518,8 +567,10 @@ def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, bri
         lines += ["", "你之前的提醒：最近两分钟没有。", ""]
     lines.append(f"游戏时间 {clock(game.states[first]['g'])} 到 {clock(g)} 每一秒的战局（{i - first + 1} 行，最后一行是现在）：")
     for k in range(first, i + 1):  # the events of the last minute are the same list from row to row, and what is worked out for the player is about now: once, on the last
-        row = game.states[k]["s"]
-        lines.append(json.dumps({a: b for a, b in row.items() if a != "lane_names" and (k == i or a not in NOW_ONLY)}, ensure_ascii=False, separators=(",", ":")))
+        row = {a: b for a, b in game.states[k]["s"].items() if a != "lane_names" and (k == i or a not in NOW_ONLY)}
+        if "farm" in row and game.role != "jungle" and g < LANER_BUFF_S:  # a buff is the jungler's: a laner is not shown one among his own sources of gold
+            row["farm"] = [x for x in row["farm"] if not x["what"].endswith("_buff")]
+        lines.append(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
     if brief:
         how, where = ("怎么刷钱最快", f"“{mode.name}”和“阶段讲解”两节") if mode.gold_per_min else ("怎么打", "“阶段讲解”一节")
         lines += ["", f"这一次要写阶段讲解：「{brief.name}」。在 brief 里写这个阶段{game.hero or '这个英雄'}（{role}）{how}，最多 {BRIEF_MAX} 条，按规则里{where}；提醒照常决定。"]

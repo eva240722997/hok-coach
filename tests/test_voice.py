@@ -101,3 +101,119 @@ def test_no_more_sentences_than_the_guard_allows_in_its_window(monkeypatch):
     assert (e.value.error, e.value.status) == ("rate_limit", 429)
     voice.made = [t - V.FRESH_S - 1 for t in voice.made]  # ten minutes on
     assert voice.say("三")[0]
+
+
+def local(about: dict | None = None, status: int = 200):
+    """The voice model's service on this machine, answering from here. `about`: what it says of itself; None: nothing listens."""
+    sent, there = [], {"about": about}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        if there["about"] is None:
+            raise httpx2.ConnectError("refused")
+        if request.url.path == "/voices":
+            return httpx2.Response(200, json=there["about"])
+        if "application/json" not in request.headers.get("content-type", ""):  # as the real one: a page's plain form post is not let in
+            return httpx2.Response(403, json={"message": "not from this machine"})
+        if request.url.path == "/stop":
+            there["about"] = None
+            return httpx2.Response(200, json={})
+        if status != 200:
+            return httpx2.Response(status, json={"message": "模型还没准备好"})
+        return httpx2.Response(200, content=b"RIFF-wav-bytes", headers={"content-type": "audio/wav"})
+
+    return V.LocalVoice(httpx2.Client(base_url=V.LOCAL_URL, transport=httpx2.MockTransport(handler)), url=V.LOCAL_URL), sent, there
+
+
+READY = {"ready": True, "model": "Qwen3-TTS-12Hz-1.7B-Base", "voices": [{"id": "coach", "name": "教练"}, {"id": "me", "name": "我自己"}]}
+
+
+def test_the_model_on_this_machine_speaks_for_nothing_in_the_voices_of_its_clips():
+    voice, sent, _ = local(READY)
+    assert voice.voices() == [{"id": "local:coach", "name": "教练", "zh": True, "by": "local"}, {"id": "local:me", "name": "我自己", "zh": True, "by": "local"}]
+    assert voice.state() == {"state": "ready", "note": "", "model": "Qwen3-TTS-12Hz-1.7B-Base", "mine": False}
+    audio, took = voice.say("  离开她，\n往上河道靠 ", "local:me")
+    assert audio == b"RIFF-wav-bytes" and took | {"latency_s": 0} == {"chars": 10, "cost_usd": 0.0, "latency_s": 0, "voice": "local:me", "model": "Qwen3-TTS-12Hz-1.7B-Base", "type": "audio/wav"}
+    assert json.loads(sent[-1].content) == {"text": "离开她， 往上河道靠", "voice": "me"}  # the sentence and the clip's name: nothing else of the game
+    voice.say("回城", "v-somebody-elses")
+    assert json.loads(sent[-1].content)["voice"] == "coach"  # a voice it does not have: its first one
+    assert sum(r.url.path == "/voices" for r in sent) == 1  # asked how it is once, not before every sentence
+
+
+def test_a_model_that_is_off_or_still_loading_says_so_and_the_page_falls_back():
+    voice, _, _ = local(None)
+    assert voice.voices() == [] and voice.state()["state"] == "off"
+    with pytest.raises(V.VoiceError) as e:
+        voice.say("回城")
+    assert (e.value.error, e.value.status) == ("local_down", 503) and "启动本地语音" in e.value.message
+    voice, sent, _ = local({"ready": False, "note": "下载模型 41%", "model": "Qwen3-TTS-12Hz-1.7B-Base", "voices": [{"id": "coach", "name": "教练"}]})
+    assert voice.voices() == [] and voice.state() | {"mine": 0} == {"state": "loading", "note": "下载模型 41%", "model": "Qwen3-TTS-12Hz-1.7B-Base", "mine": 0}
+    with pytest.raises(V.VoiceError) as e:
+        voice.say("回城")
+    assert "加载" in e.value.message and all(r.url.path == "/voices" for r in sent)  # no sentence is sent to a model that is not loaded
+    voice, _, _ = local({"ready": False, "error": "内存不够", "voices": []})
+    assert voice.state()["state"] == "failed" and voice.state()["note"] == "内存不够"
+    voice, _, _ = local(READY, status=503)
+    with pytest.raises(V.VoiceError) as e:
+        voice.say("回城")
+    assert (e.value.status, e.value.message) == (503, "模型还没准备好")
+
+
+def test_the_service_is_started_once_and_stopped_whoever_started_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(V, "VOICES", tmp_path / "voice")
+    monkeypatch.setattr(V, "LOG", tmp_path / "voice" / "service.log")
+    monkeypatch.setattr(V, "STOP_S", 0.2)
+    voice, sent, there = local(None)
+    voice.command = ["sleep", "30"]  # stands in for the program that holds the model
+    assert voice.start()["state"] == "starting" and voice.proc.poll() is None
+    first = voice.proc
+    assert voice.start()["state"] == "starting" and voice.proc is first  # a second press starts no second one
+    there["about"] = READY | {"ready": False, "note": "读入模型"}
+    voice.asked = -1e9
+    assert voice.state() == {"state": "loading", "note": "读入模型", "model": READY["model"], "mine": True}
+    assert voice.stop()["state"] == "off" and first.wait(5) is not None  # asked to end, then ended
+    assert [r.url.path for r in sent if r.method == "POST"] == ["/stop"]
+
+    voice, sent, there = local(READY)  # one started in a terminal: nothing to start, and it is still stopped
+    voice.command = ["false"]
+    assert voice.start()["state"] == "ready" and voice.proc is None
+    assert voice.stop()["state"] == "off" and there["about"] is None
+
+    voice, _, _ = local(None)
+    voice.command = ["sh", "-c", "echo 'error: no such model' ; exit 3"]
+    voice.start()
+    voice.proc.wait(5)
+    assert voice.state() == {"state": "failed", "note": "error: no such model", "model": None, "mine": False}  # why it did not come up, from its log
+
+    away = V.LocalVoice(url="http://10.0.0.5:8793")
+    with pytest.raises(V.VoiceError) as e:
+        away.start()
+    assert e.value.error == "not_here"  # a service on another machine is not started from here
+
+
+def test_the_menu_holds_both_and_the_model_on_this_machine_is_the_one_used_when_it_runs(monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "key-9")
+    paid, asked = fake()
+    mine, sent, there = local(READY)
+    voices = V.Voices(mine, V.Voice(paid))
+    status = voices.status()
+    assert [v["id"] for v in status["voices"]] == ["local:coach", "local:me", "v-zh", "v-any", "v-en"] and status["voice"] == "local:coach"
+    assert status["ready"] and status["local"]["state"] == "ready" and status["eleven"] | {"sign_in": ""} == {"ready": True, "why": "", "model": V.MODEL, "usd_per_1k": 0.04, "sign_in": ""}
+    assert voices.say("回城")[1]["cost_usd"] == 0.0 and not any(r.url.path.startswith("/v1/text-to-speech") for r in asked)  # no voice named: the one that costs nothing
+    audio, took = voices.say("回城", "v-zh")
+    assert audio == b"ID3-mp3-bytes" and took["type"] == "audio/mpeg" and took["cost_usd"] > 0  # ElevenLabs only when one of its voices is chosen
+
+    there["about"] = None
+    mine.asked = -1e9
+    status = voices.status()
+    assert status["voice"] == "v-zh" and status["local"]["state"] == "off" and [v["by"] for v in status["voices"]] == ["elevenlabs"] * 3
+    with pytest.raises(V.VoiceError) as e:
+        voices.say("回城", "local:coach")
+    assert e.value.error == "local_down"  # its voice was asked for by name: no paid voice speaks in its place
+
+    monkeypatch.delenv("ELEVENLABS_API_KEY")
+    bare = V.Voices(local(None)[0], V.Voice(fake()[0]))
+    assert bare.status()["ready"] is False and bare.status()["voice"] is None
+    with pytest.raises(V.VoiceError) as e:
+        bare.say("回城")
+    assert e.value.status == 503 and "启动本地语音" in e.value.message

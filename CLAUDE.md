@@ -52,10 +52,20 @@ order and which parts exist.
   off the provider's own page on the day, not remembered. A call to any of
   them spends the user's money: keep test runs to a few ticks, and say
   afterwards what they cost.
-  The page says a call aloud when 语音 is ticked (`coach.voice`: ElevenLabs
-  with `ELEVENLABS_API_KEY`, the browser's own voice without it): the line in
+  A rule of the game that no reader gives (the towers' protection before
+  4:00, a buff being the jungler's) enters as the player's word: the constant
+  says so and quotes it, and what the sample games show beside it is written
+  down. A call that names where an enemy is still carries an action.
+  The page says a call aloud when 语音 is ticked (`coach.voice`): the line in
   large type only, its explanation when 读解释 is ticked, never a briefing.
-  ElevenLabs is paid by the character, so the same care goes for its tests.
+  The voice is a model on this machine (`tools/qwen_voice.py`, Qwen3-TTS
+  through MLX, a program of its own with its own dependencies; `uv run hok
+  voice`, or the page's 本地语音 button, which starts and stops it). It speaks
+  in the voice of a clip in `data/voice/` (local only): the user's own voice
+  or a made one, never a clip of someone else. ElevenLabs
+  (`ELEVENLABS_API_KEY`) is the paid choice in the same menu and is never
+  fallen back to by itself; it is paid by the character, so the same care
+  goes for its tests. The browser's own voice is the last resort.
 - Live use (`hok.live`, `docs/ARCHITECTURE.md` section 9): `uv run hok live`
   lists the phones and tablets adb sees, `hok live record` records one's
   screen into the library, and the page's 对局 menu has them under 实时. The
@@ -127,10 +137,12 @@ order and which parts exist.
   misread coming or going and is not income. The check is the end screen's
   figure for the player.
 - What a state works out for the coach (`farm`, `near_me`, `wave`,
-  `camps_back_est_s`, in `state.brief`) uses constants measured in the sample
-  games, at the top of `state.py`. A camp's return is reckoned only for the
-  player's side: scored against the returns the reader saw, the enemy's were
-  right less than half the time.
+  `camps_back_est_s`, `watch`, in `state.brief`) uses constants measured in
+  the sample games, at the top of `state.py`. Which enemy is the mid laner
+  and which the jungler is worked out too (`state._roles`, from who is seen
+  holding which lane until 4:00) and is named only when the fit is clear. A
+  camp's return is reckoned only for the player's side: scored against the
+  returns the reader saw, the enemy's were right less than half the time.
 - A tower's minimap icon is its health bar: it empties from the top as the
   tower loses health, and a drained icon is a standing tower. Only plain map
   is a fallen one.

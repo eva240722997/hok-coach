@@ -15,6 +15,11 @@
   body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; min-width: 0; }
   #voice { max-width: 190px; }
+  button.small { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+  button.small.on { border-color: var(--ally); color: var(--ally); }
+  button.small.busy { border-color: var(--soon); color: var(--soon); }
+  button.small.bad { border-color: var(--now); color: var(--now); }
+  button.small:disabled { opacity: 0.5; cursor: default; }
   header label:first-of-type { flex: 0 1 430px; min-width: 150px; }
   header label:first-of-type select { flex: 1; min-width: 0; max-width: none; }
   h1 { font-size: 15px; margin: 0 6px 0 0; white-space: nowrap; }
@@ -82,6 +87,11 @@
   .gold-stats span { font-size: 11.5px; color: var(--dim); }
   .gold .ok { color: var(--ally); } .gold .near { color: var(--soon); } .gold .low { color: var(--enemy); }
   .gold-bar { height: 4px; border-radius: 2px; background: #2c2a1c; margin-top: 7px; position: relative; overflow: hidden; }
+  .watch { flex: none; padding: 6px 14px 7px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: auto auto 1fr; gap: 2px 10px; font-size: 13px; align-items: baseline; }
+  .watch[hidden] { display: none; }
+  .watch .who { color: var(--dim); font-size: 12px; }
+  .watch b { font-weight: 600; color: var(--enemy); }
+  .watch .gone { color: var(--soon); } .watch .here { color: var(--enemy); font-weight: 600; } .watch .out { color: var(--dim); }
   .gold-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: #e8c04a; }
   .brief { flex: none; max-height: 40%; overflow-y: auto; padding: 9px 14px 11px; border-bottom: 1px solid var(--line); background: #121a25; }
   .brief[hidden] { display: none; }
@@ -124,7 +134,8 @@
   <label><input type="checkbox" id="coachOn" checked> 教练</label>
   <label title="语音开关：把每句提醒读出来，只读大字那一句。关掉时正在读的那句立刻停下"><input type="checkbox" id="speakOn"> 语音</label>
   <label title="大字那一句读完，接着把下面小字的解释也读出来"><input type="checkbox" id="speakRead"> 读解释</label>
-  <label title="用哪个声音读。浏览器语音不花钱；其余是 ElevenLabs 的声音">声音 <select id="voice"><option value="browser">浏览器语音</option></select></label>
+  <label title="用哪个声音读。本机的语音模型和浏览器语音不花钱，ElevenLabs 按字数收费">声音 <select id="voice"><option value="browser">浏览器语音</option></select></label>
+  <button id="voiceGo" class="small" title="这台电脑上的语音模型（Qwen3-TTS）：点一下启动，再点一下停止并把内存让出来">本地语音：没开</button>
   <span class="spacer"></span>
   <span id="cost" class="chip" title="按列表价估算，不是账单">花费 $0.000</span>
   <label title="教练用哪个模型。换了模型，教练对这一局说过的话还记着">模型 <select id="model"></select></label>
@@ -154,6 +165,7 @@
   <section class="panel" id="coach">
     <div class="panel-head"><h2>教练</h2><span id="coachStats" class="dim"></span><span class="spacer"></span><label class="dim"><input type="checkbox" id="onlyCalls"> 只看提醒</label></div>
     <div id="gold" class="gold" hidden></div>
+    <div id="watch" class="watch" hidden></div>
     <div id="now" class="now idle"><div class="now-clock"></div><div class="now-call">选一局对局，按播放开始</div><div class="now-read"></div></div>
     <div id="brief" class="brief" hidden></div>
     <div id="feed" class="feed"></div>
@@ -166,7 +178,7 @@ const clock = g => `${Math.floor(g / 60)}:${String(Math.floor(g % 60)).padStart(
 const URG = { now: "立刻", soon: "马上", info: "留意" };
 const MAX_ROWS = 400;
 const st = { status: null, videos: [], game: null, times: [], idx: -1, lastTick: null, lastAsk: null, busy: false, session: "", last: null,
-             stats: { calls: 0, quiet: 0, skipped: 0, latency: 0, answered: 0, cost: 0, read: 0, fresh: 0, voice: 0 }, voice: null };
+             stats: { calls: 0, quiet: 0, skipped: 0, latency: 0, answered: 0, cost: 0, read: 0, fresh: 0, voice: 0 }, voice: null, voiceWant: null, voiceWait: false, voiceTick: 0 };
 const live = { info: { ok: false, devices: [], here: false, session: null }, on: null, lock: null, told: null };  // what the server says of devices; the device chosen in the menu ({ serial, game, status, busy, acting, shot }); the screen's wake lock; the recording already reported
 const speech = { token: 0, stop: null, saved: null, told: "" };  // what is being said now, the game's own volume while it is turned down, and the last trouble that was reported
 const video = $("player");
@@ -207,17 +219,17 @@ function voiceTrouble(message) {  // said once, not at every call
   if (speech.told === message) return;
   speech.told = message;
   const note = document.createElement("div"); note.className = "item quiet";
-  note.innerHTML = `<span class="head">语音</span> <span class="read">· ${esc(message)}。这一句改用浏览器语音。</span>`;
+  note.innerHTML = `<span class="head">语音</span> <span class="read">· ${esc(message)}</span>`;
   $("feed").prepend(note);
 }
 async function clip(text) {  // a sentence as sound in the chosen voice; null when the browser is to say it
   if ($("voice").value === "browser") return null;
   try {
     const r = await fetch("/api/voice/say", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, voice: $("voice").value }) });
-    if (!r.ok) { voiceTrouble((await r.json().catch(() => ({}))).message || `语音服务返回了 ${r.status}`); return null; }
+    if (!r.ok) { voiceTrouble(((await r.json().catch(() => ({}))).message || `语音服务返回了 ${r.status}`) + "。这一句改用浏览器语音。"); return null; }
     st.stats.voice += Number(r.headers.get("X-Voice-Cost")) || 0; showStats();
     return URL.createObjectURL(await r.blob());
-  } catch (e) { voiceTrouble("连不上本地的语音服务"); return null; }
+  } catch (e) { voiceTrouble("连不上教练的服务。这一句改用浏览器语音。"); return null; }
 }
 function playClip(url) {
   return new Promise(done => {
@@ -249,6 +261,41 @@ async function say(texts) {
   }
   duck(false);
 }
+// The voices of the menu: this machine's model (when it is running), ElevenLabs' (with a key), the browser's own.
+const LOCAL_SAYS = { off: "没开", starting: "启动中…", loading: "加载模型…", ready: "已就绪", failed: "出错了" };
+function showVoices() {
+  const v = st.voice, local = v.local || { state: "off" }, was = $("voice").value;
+  const group = (label, by) => { const mine = v.voices.filter(x => (x.by || "elevenlabs") === by); return mine.length ? `<optgroup label="${label}">` + mine.map(x => `<option value="${esc(x.id)}">${esc(x.name.slice(0, 28))}${by !== "local" && x.zh ? " · 中文" : ""}</option>`).join("") + "</optgroup>" : ""; };
+  const kept = localStorage.getItem("hok.voice");
+  // the voice is the model on this machine unless the player picked another: while it is off, its place is kept, so that a paid voice is never the one fallen back to
+  const ghost = !v.voices.some(x => x.by === "local") && (!kept || kept.startsWith("local:")) ? kept || "local:" : null;
+  $("voice").innerHTML = (ghost ? `<option value="${esc(ghost)}">本机语音（没开：按右边的启动）</option>` : "") + group("本机 · " + esc(local.model || "Qwen3-TTS") + "（不花钱）", "local") + group("ElevenLabs（按字数收费）", "elevenlabs") + `<option value="browser">浏览器语音</option>`;
+  const has = id => !!id && [...$("voice").options].some(o => o.value === id);
+  $("voice").value = st.voiceWant && has(st.voiceWant) ? st.voiceWant : has(was) && was !== "browser" ? was : has(kept) ? kept : ghost ? ghost : has(v.voice) ? v.voice : "browser";
+  if (st.voiceWant && has(st.voiceWant)) { localStorage.setItem("hok.voice", st.voiceWant); st.voiceWant = null; }
+  const b = $("voiceGo"), s = local.state || "off";
+  b.textContent = "本地语音：" + LOCAL_SAYS[s] + (s === "ready" ? " · 停止" : s === "off" || s === "failed" ? " · 启动" : " · 取消");
+  b.className = "small" + (s === "ready" ? " on" : s === "failed" ? " bad" : s === "off" ? "" : " busy");
+  b.title = (local.note ? local.note + "。" : "") + (s === "ready" ? "点一下停止，把内存让出来" : s === "off" || s === "failed" ? "点一下启动这台电脑上的语音模型（Qwen3-TTS）。第一次要下载模型，会久一些" : "模型还在准备，点一下取消");
+}
+async function voices() {
+  try { st.voice = await (await fetch("/api/voice")).json(); } catch (e) { st.voice = { ready: false, voices: [], local: { state: "off" } }; }
+  const s = (st.voice.local || {}).state;
+  if (s === "ready" && st.voiceWait && !st.voiceWant) st.voiceWant = (st.voice.voices.find(x => x.by === "local") || {}).id;  // the model the player just started is the one to speak
+  if (s !== "starting" && s !== "loading") st.voiceWait = false;
+  showVoices();
+}
+async function voiceGo() {
+  const s = ((st.voice || {}).local || {}).state || "off", start = s === "off" || s === "failed";
+  $("voiceGo").disabled = true;
+  try {
+    const r = await fetch(start ? "/api/voice/start" : "/api/voice/stop", { method: "POST" });
+    if (!r.ok) voiceTrouble((await r.json().catch(() => ({}))).message || "本地语音没有启动");
+    st.voiceWait = start && r.ok;
+  } catch (e) { voiceTrouble("连不上教练的服务"); }
+  $("voiceGo").disabled = false;
+  await voices();
+}
 function newSession() {  // not crypto.randomUUID: a browser has it only on https and localhost, and the page is also opened by its home-network address
   return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
 }
@@ -271,13 +318,7 @@ async function init() {
   $("every").value = localStorage.getItem("hok.every") || String(st.status.every_s);
   $("speakOn").checked = localStorage.getItem("hok.speak") === "1";
   $("speakRead").checked = localStorage.getItem("hok.speakRead") === "1";
-  try { st.voice = await (await fetch("/api/voice")).json(); } catch (e) { st.voice = { ready: false, voices: [] }; }
-  if (st.voice.ready) {
-    $("voice").innerHTML += st.voice.voices.map(v => `<option value="${esc(v.id)}">${esc(v.name.slice(0, 28))}${v.zh ? " · 中文" : ""}</option>`).join("");
-    const kept = localStorage.getItem("hok.voice");
-    $("voice").value = [...$("voice").options].some(o => o.value === kept) ? kept : (st.voice.voice || "browser");
-  }
-  $("voice").title = st.voice.ready ? `ElevenLabs（${st.voice.model}）的声音；浏览器语音不花钱` : `现在只有浏览器语音。${st.voice.sign_in || ""}`;
+  await voices();
   $("onlyCalls").checked = localStorage.getItem("hok.onlyCalls") === "1";
   $("coach").classList.toggle("only-calls", $("onlyCalls").checked);
   const ready = st.videos.filter(v => v.ready);
@@ -304,7 +345,7 @@ function clearGame() {
   st.game = null; st.times = []; st.idx = -1; st.lastTick = null; st.lastAsk = null; st.last = null; st.session = newSession();
   Object.keys(st.stats).forEach(k => st.stats[k] = 0);
   $("stream").innerHTML = ""; $("feed").innerHTML = "";
-  setNow(null); showBrief(null); showGold(null); showStats(); drawMap(null);
+  setNow(null); showBrief(null); showGold(null); showWatch(null); showStats(); drawMap(null);
 }
 async function enterLive() {
   video.pause(); hush();
@@ -426,7 +467,7 @@ async function loadVideo(keepTime) {
   $("stream").innerHTML = ""; $("feed").innerHTML = "";
   setNow(null);
   showBrief(null);
-  showGold(null);
+  showGold(null); showWatch(null);
   showStats();
   if (!keepTime) { video.src = `/media/${id}`; video.currentTime = Math.max(0, st.times[0] - 2); }
   drawMap(null);
@@ -460,6 +501,7 @@ function loop() {
     st.idx = i;
     drawMap(i >= 0 ? st.game.states[i].s : null);
     showGold(i >= 0 ? st.game.states[i] : null);
+    showWatch(i >= 0 ? st.game.states[i] : null);
     $("promptLink").href = `/api/coach/prompt?video_id=${st.game.id}&t=${t.toFixed(1)}&session=${st.session}&span_s=${$("every").value}&mode=${$("mode").value}&model=${encodeURIComponent($("model").value)}` + ($("role").value ? `&role=${$("role").value}` : "");
     if (st.last) $("now").classList.toggle("stale", i >= 0 && st.game.states[i].g - st.last.g > 20);
   }
@@ -558,6 +600,41 @@ function showGold(x) {  // where the player's income stands against the mode's t
     + `<div><b class="${tone(me.gold_last_min)}">${n(me.gold_last_min)}</b><span>最近一分钟</span></div>`
     + `<div><b class="${gap === null ? "" : gap >= 0 ? "ok" : "low"}">${gap === null ? "–" : (gap >= 0 ? "+" : "−") + n(Math.abs(gap))}</b><span>${gap !== null && gap < 0 ? "落后目标" : "领先目标"}</span></div></div>`
     + `<div class="gold-bar"><i style="width:${Math.max(0, Math.min(100, 100 * (me.gold_per_min || 0) / target))}%"></i></div>`;
+}
+
+function placeName(zone, lanes) {  // a zone of the state in the words a player uses
+  if (!zone) return "位置不明";
+  const side = {ally: "我方", own: "我方", enemy: "敌方"}, lane = {mid: "中路", top: (lanes && lanes.top) || "上路", bot: (lanes && lanes.bot) || "下路"};
+  const tier = {1: "一塔", 2: "二塔", 3: "高地塔"}, half = {top: "上半区", bot: "下半区"}, river = {top: "上河道", bot: "下河道"};
+  let m;
+  if ((m = zone.match(/^(mid|top|bot)_lane$/))) return lane[m[1]];
+  if ((m = zone.match(/^near_(ally|enemy)_(mid|top|bot)_(\d)$/))) return side[m[1]] + lane[m[2]] + (tier[m[3]] || "塔");
+  if ((m = zone.match(/^near_(ally|enemy)_base$/)) || (m = zone.match(/^(own|enemy)_base$/))) return side[m[1]] + "基地";
+  if ((m = zone.match(/^near_(ally|enemy)_(red|blue)_buff$/))) return side[m[1]] + (m[2] === "red" ? "红" : "蓝") + " buff 旁";
+  if ((m = zone.match(/^near_(ally|enemy)_camp_\d+$/))) return side[m[1]] + "小野旁";
+  if ((m = zone.match(/^(?:near_)?river_(top|bot)$/))) return river[m[1]];
+  if ((m = zone.match(/^(own|enemy)_side_(top|bot)$/))) return side[m[1]] + half[m[2]];
+  return zone;
+}
+
+function showWatch(x) {  // where the enemy's jungler and mid laner are this second: said by the state, not by the model
+  const box = $("watch");
+  box.hidden = !x;
+  if (!x) return;
+  const role = {jungle: "对面打野", mid: "对面中路"}, rows = x.s.watch || [], lanes = x.s.lane_names;
+  if (!rows.length) { box.innerHTML = `<span class="who">对面中路、打野</span><span class="out">还没认出来</span><span class="out">对线一两分钟后，按谁守哪条路认</span>`; return; }
+  box.innerHTML = rows.map(h => {
+    let where, tone = "";
+    if (h.dead) { where = "阵亡" + (h.respawn_in_s !== undefined ? `，${Math.round(h.respawn_in_s)} 秒后复活` : ""); tone = "out"; }
+    else if (h.revived_s !== undefined) { where = `复活 ${Math.round(h.revived_s)} 秒，从基地出发，还没露面`; tone = "gone"; }
+    else if (h.pos === null) { where = "这一局还没露过面"; tone = "gone"; }
+    else if (h.unseen_s !== undefined) {
+      const could = h.walk_to_me_s !== undefined && h.unseen_s >= h.walk_to_me_s;
+      where = `${Math.round(h.unseen_s)} 秒没露面，最后在${placeName(h.zone, lanes)}` + (h.walk_to_me_s !== undefined ? `（走到你这里约 ${h.walk_to_me_s} 秒${could ? "：可能已经到了" : ""}）` : "");
+      tone = could ? "here" : "gone";
+    } else where = placeName(h.zone, lanes) + (h.walk_to_me_s !== undefined ? ` · 离你约 ${h.walk_to_me_s} 秒` : "");
+    return `<span class="who">${role[h.role] || esc(h.role)}</span><b>${esc(h.hero)}</b><span class="${tone}">${esc(where)}</span>`;
+  }).join("");
 }
 
 function showBrief(b, at, mode) {
@@ -689,6 +766,8 @@ $("model").onchange = () => {  // the same game and the same memory of it, asked
 };
 $("speakOn").onchange = () => { localStorage.setItem("hok.speak", $("speakOn").checked ? "1" : "0"); if (!$("speakOn").checked) hush(); };
 $("speakRead").onchange = () => localStorage.setItem("hok.speakRead", $("speakRead").checked ? "1" : "0");
+$("voiceGo").onclick = voiceGo;
+setInterval(() => { const s = ((st.voice || {}).local || {}).state; if (!document.hidden && (s === "starting" || s === "loading" || ++st.voiceTick % 5 === 0)) voices(); }, 2000);  // every 2 s while the model is coming up, every 10 s otherwise
 $("voice").onchange = () => { localStorage.setItem("hok.voice", $("voice").value); speech.told = ""; if ($("speakOn").checked) say(["教练的声音换好了"]); };  // a sentence to hear the voice by
 video.addEventListener("pause", hush);
 video.addEventListener("seeking", hush);

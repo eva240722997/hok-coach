@@ -1,5 +1,6 @@
 import json
 import math
+from collections import Counter
 from datetime import datetime
 
 from hok import library
@@ -136,6 +137,42 @@ def test_a_camp_of_the_players_side_is_due_back_by_the_games_rule_and_an_enemy_o
     for t in (40, 41):
         first.minimap(frame(t, sites=dict.fromkeys(CAMPS, "down")))
     assert S.brief(first.state(41.0, clean(41.0), None, {}))["camps_back_est_s"] == {"ally_camp_1": 9.0, "ally_camp_2": 9.0, "ally_blue_buff": 9.0, "enemy_camp_1": 9.0}  # every camp first comes at 0:30
+
+
+def test_the_enemys_mid_laner_and_jungler_are_worked_out_from_who_holds_which_lane():
+    on = {"海月": Counter(mid=40), "亚连": Counter(bot=30), "孙尚香": Counter(top=35, mid=3), "盾山": Counter(top=20, mid=6), "露娜": Counter(bot=4, mid=5)}
+    assert S._roles(on) == {"mid": "海月", "jungle": "露娜"}  # one in the middle, one alone on a side lane, two on the other: the fifth holds no lane
+    assert S._roles({h: Counter() for h in on}) == {}  # nobody seen yet, nobody named
+    assert S._roles(on | {"露娜": Counter(bot=25)}) == {"mid": "海月"}  # on the lone lane nearly as often as its holder: which of the two is the jungler is not said
+    assert S._roles({h: on[h] for h in list(on)[:4]}) == {}  # the fit is of five
+    assert [S._lane_of(z) for z in ("mid_lane", "near_enemy_top_2", "near_ally_buff_top", "near_river_top", "own_side_bot", None)] == ["mid", "top", None, None, None, None]
+
+
+def test_the_two_are_marked_among_the_enemies_and_watched_with_the_walk_to_the_player():
+    fu = S.Fuser("v", 1, {"ally": ["澜", "瑶"], "enemy": ["海月", "亚连", "孙尚香", "盾山", "露娜"], "me": "澜"}, SITES, KINDS)
+    put = lambda team, name, lane, far=0.5: hero(team, name, S._along(lane, far)[0], 1 - S._along(lane, far)[1])  # noqa: E731
+    for g in range(30, 60):
+        fu.minimap(frame(g + 20.0, [put("self", "澜", "mid", 0.3), put("enemy", "海月", "mid"), put("enemy", "亚连", "bot"), put("enemy", "孙尚香", "top"), put("enemy", "盾山", "top", 0.45)]))
+        s = fu.state(g + 20.0, clean(g + 20.0), None, {})
+        if g < 33 + S.ROLES_LEAD_S - 1:
+            assert "enemy_roles" not in s.derived  # counted from 0:33, when the first waves meet, and named once the fit leads by enough
+    assert s.derived["enemy_roles"] == {"mid": "海月", "jungle": "露娜"} and fu.on_lane["海月"] == {"mid": 27} and fu.on_lane["露娜"] == {}
+    b = S.brief(s)
+    assert [(h["hero"], h.get("role")) for h in b["enemies"]] == [("海月", "mid"), ("亚连", None), ("孙尚香", None), ("盾山", None), ("露娜", "jungle")]
+    walk = round(math.dist(S._along("mid", 0.3), S._along("mid", 0.5)) / S.WALK)
+    assert b["watch"] == [{"hero": "露娜", "role": "jungle", "pos": None}, {"hero": "海月", "role": "mid", "zone": "mid_lane", "walk_to_me_s": walk}]  # the jungler first; never seen, so no walk
+    for g in range(60, 75):  # the mid laner leaves the map: how long ago, and from where he could have walked
+        fu.minimap(frame(g + 20.0, [put("self", "澜", "mid", 0.3)]))
+        s = fu.state(g + 20.0, clean(g + 20.0), None, {})
+    assert S.brief(s)["watch"][1] == {"hero": "海月", "role": "mid", "zone": "mid_lane", "unseen_s": 15.0, "walk_to_me_s": walk}
+    late = fu.state(300.0, clean(300.0), None, {})
+    assert late.derived["enemy_roles"] == {"mid": "海月", "jungle": "露娜"} and fu.counted < S.ROLES_UNTIL_S  # after the laning phase nothing more is counted: the two stay who they were
+
+
+def test_until_four_minutes_the_state_says_the_towers_are_protected_and_for_how_long():
+    shown = lambda g: S.brief(fuser().state(g + 20.0, clean(g + 20.0), None, {})).get("towers_protected_s")  # noqa: E731
+    assert (shown(1), shown(65), shown(239)) == (239, 175, 1)  # the player's word: "before minute 4, tower has protection"
+    assert shown(240) is None and shown(600) is None  # gone: the coach may call for a tower again
 
 
 def test_the_wave_clock_who_is_beside_the_player_and_the_sources_of_gold_soonest_first():

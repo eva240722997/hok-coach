@@ -38,10 +38,11 @@ def brief(g: int, enemy_x: float) -> dict:
         "score": {"ally": 1, "enemy": 0},
         "me": {"hero": "澜", "pos": [0.3, 0.3], "zone": "own_side_bot"},
         "allies": [{"hero": "瑶", "pos": [0.2, 0.2]}],
-        "enemies": [{"hero": "李信", "pos": [enemy_x, 0.5], "zone": "mid_lane"}],
+        "enemies": [{"hero": "李信", "role": "mid", "pos": [enemy_x, 0.5], "zone": "mid_lane"}],
         "last_minute": ["0:10 enemy kill"],
         "near_me": {"allies": ["瑶"], "enemies": []},
-        "farm": [{"what": "ally_camp_1", "walk_s": 3}],
+        "watch": [{"hero": "李信", "role": "mid", "zone": "mid_lane", "walk_to_me_s": 7}],
+        "farm": [{"what": "ally_red_buff", "walk_s": 2}, {"what": "ally_camp_1", "walk_s": 3}, {"what": "enemy_blue_buff", "walk_s": 9}],
         "wave": {"left_s_ago": 5, "next_in_s": 28, "at_mid_lane_in_s": 13},
         "camps_back_est_s": {"ally_camp_2": 40.0},
         "marker": f"state-of-{g}",
@@ -50,6 +51,18 @@ def brief(g: int, enemy_x: float) -> dict:
 
 def game() -> A.Game:
     return A.Game("pov_00000000", "jungle", "澜", ["瑶"], ["李信"], [{"t": 20.0 + g, "g": float(g), "m": "1", "s": brief(g, round(0.5 + g / 1000, 3))} for g in range(0, 120)])
+
+
+def test_a_buff_is_the_junglers_a_laner_is_not_shown_one_among_his_sources_of_gold_before_six_thirty(guide):
+    told = lambda g: [x["what"] for x in json.loads(A.turn(g, len(g.states) - 1, []).splitlines()[-1])["farm"]]  # noqa: E731
+    jungler, laner = game(), game()
+    laner.role = "mid"
+    assert told(jungler) == ["ally_red_buff", "ally_camp_1", "enemy_blue_buff"]  # his own
+    assert told(laner) == ["ally_camp_1"]  # the player's word: a mid laner or marksman takes only small camps early
+    late = A.Game("pov_00000000", "farm", "后羿", ["瑶"], ["李信"], [{"t": 20.0 + g, "g": float(g), "m": "1", "s": brief(g, 0.5)} for g in range(380, 400)])
+    assert told(late) == ["ally_red_buff", "ally_camp_1", "enemy_blue_buff"] and A.LANER_BUFF_S == 390  # from 6:30 they are listed again: the rules have him take one only if the jungler leaves it
+    for words in ("# 对面中路和打野在哪（报点）", "# 打什么野看位置", "# 进不进对面野区", "# 防御塔保护（4:00 之前）", "walk_to_me_s", "towers_protected_s"):
+        assert words in A.RULES
 
 
 def test_the_guide_is_one_line_a_point_and_leaves_out_other_heroes(guide):

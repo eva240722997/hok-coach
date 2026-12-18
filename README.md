@@ -205,9 +205,10 @@ the fusion adds up its rises (a fall is a purchase): `earned` so far,
 `gold_per_min` over the game, and `gold_last_min`. Against the end screens of
 the three sample games the sum was 0.4 % under, 0.6 % under and 1.5 % over.
 
-Four things in a state are worked out, not read, because a reader of the JSON
+Some things in a state are worked out, not read, because a reader of the JSON
 would have to do sums over coordinates to get them. Each rests on a number
-measured in the sample games:
+measured in the sample games, but the towers' protection, which is the
+player's word:
 
 - `camps_back_est_s`: when a camp of the player's side that was taken is due
   back, 70 s for a small camp and 90 s for a buff. A countdown the map itself
@@ -219,6 +220,13 @@ measured in the sample games:
 - `farm`: the sources of gold he could be at soonest (camps, buffs, the waves
   whose place is known), each with the walk to it, the wait for it and who
   stands at it.
+- `towers_protected_s`: until 4:00 the towers cannot be brought down, and the
+  coach calls for none.
+- `role` on two of the enemies, and `watch`: which enemy is the mid laner and
+  which the jungler, from who was seen holding which lane in the first four
+  minutes (right in four games of four, named between 0:45 and 2:13), and
+  where the two are now: the place, the seconds off the map, the walk from
+  there to the player. The page shows it above the calls every second.
 
 ## The coach, on a recorded game
 
@@ -295,19 +303,37 @@ were asked about it spoke 12 times in 13 where `gpt-6.2-sol` spoke 5, and it
 names camps in words the state does not use: the rules were written and judged
 on the GPT model, not on this one.
 
+Some rules of the game no reader gives the coach, and the player has said them:
+before 4:00 the towers are protected, so no call is to hit one; a buff is the
+jungler's, so a player in another role is sent to small camps only and is
+shown no buff among his sources of gold before 6:30; where the enemy's mid
+laner and jungler are comes before everything but a call to run; and a step
+into the enemy's jungle is called only when the time, the teammates and the
+enemies all allow it.
+
 The page can say a call aloud. 语音 turns the voice on and off, 读解释 adds the
 explanation printed under the call, and 声音 chooses the voice. What is said
 is the line in large type, the fact and the action; a stage's briefing is never
 read out. A new call cuts off whatever is still being said, and the game's own
-sound is turned down while the coach talks. With `ELEVENLABS_API_KEY` set the
-voices are ElevenLabs' (`--voice-model`, default `eleven_v4_turbo`), at a list
-price of $0.04 per 1 000 characters: about $0.0008 for a call and $0.004 with
-its explanation. A call of 20 characters starts to sound 0.8 to 0.9 s after it
-is shown and takes 4 to 5 s to say. An explanation of 79 characters took 16 s
-to say, longer than the default interval, so with 读解释 on the next call
-usually cuts it off: ask less often (每隔 15 秒) to hear them through. Without
-the key the browser's own voice speaks, which costs nothing. The sentence is
-all that is sent to ElevenLabs.
+sound is turned down while the coach talks.
+
+The voice is a model on this machine, Qwen3-TTS 1.7B Base through MLX, and
+costs nothing. The page's 本地语音 button starts and stops it (the first start
+fetches 4.5 GB of weights; after that it is ready in about 7 s), and
+`uv run hok voice` runs it in a terminal. It speaks in the voice of a clip:
+put `data/voice/<name>.wav` (5 to 15 s of one speaker) beside `<name>.txt`
+with the clip's words, and `<name>` is in the menu. Use your own voice or a
+made one, not someone else's. A call of 20 characters is ready 1.5 to 1.9 s
+after it is shown and takes 5 to 6 s to say.
+
+ElevenLabs is the paid choice in the same menu, with `ELEVENLABS_API_KEY` set
+(`--voice-model`, default `eleven_v4_turbo`): $0.04 per 1 000 characters by
+the list price, about $0.0008 for a call and $0.004 with its explanation, and
+a call starts to sound 0.8 to 0.9 s after it is shown. The sentence is all
+that is sent to it. An explanation of 79 characters took 16 s to say, longer
+than the default interval, so with 读解释 on the next call usually cuts it
+off: ask less often (每隔 15 秒) to hear them through. With neither, the
+browser's own voice speaks.
 
 ## Live: the game as it is played
 
@@ -373,6 +399,7 @@ src/hok/live/     live use: screen (a device's screen over adb, watched only), e
 src/hok/minimap/  minimap hero recognition: locate, synth, detector, identify, reader, review; layers (towers, camps, buffs, river monsters, minions)
 src/hok/knowledge/  teaching videos: subtitles (transcript), cards (load and check), playbook (study guide from cards)
 src/hok/hud/      HUD numbers: layout, roster, digit reader, whole-video read, timeline, review, score
+tools/            qwen_voice.py: the voice model's own program, with its own dependencies (run by `hok voice` and the page's button)
 tests/            the timeline and cleaning rules, the minimap layer rules, the subtitle and card rules
 kb/               knowledge base: hero table, player profile, taxonomy, glossary; cards and playbooks (local only)
 data/             videos, assets, datasets, golden frames (local only)
