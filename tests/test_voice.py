@@ -267,3 +267,43 @@ def test_a_model_on_another_computer_of_the_house_is_asked_to_start_and_sent_eac
     with pytest.raises(V.VoiceError) as e:
         voice.start()  # it cannot be run from here
     assert e.value.error == "not_here" and "mini.local" in e.value.message
+
+
+def test_another_computer_that_says_nothing_is_not_waited_for_and_not_asked_again_at_once(monkeypatch):
+    """The Mac that held the model slept: each asking took seconds to fail, every status asked twice, and the page, which waited for the voices before showing a game, never showed one."""
+    import time
+
+    asked = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request.url.path)
+        time.sleep(0.6)  # a name that resolves and a machine that does not answer
+        raise httpx2.ConnectError("no answer")
+
+    monkeypatch.setattr(V, "AWAY_WAIT_S", 0.05)
+    voice = V.LocalVoice(httpx2.Client(base_url="http://mini.local:8793", transport=httpx2.MockTransport(handler)), url="http://mini.local:8793")
+    start = time.monotonic()
+    assert voice.state()["state"] == "off" and voice.voices() == [] and voice.about() is None
+    assert time.monotonic() - start < 0.5 and asked == ["/voices"]  # given up on after AWAY_WAIT_S, and asked once for the three
+    voice.asked -= V.AWAY_ASK_S  # half a minute on
+    assert voice.about() is None and asked == ["/voices", "/voices"]
+
+    here, sent, _ = local(None)  # the service of this machine, not running: refused at once, and asked again as before
+    assert here.about() is None
+    here.asked -= V.LOCAL_ASK_S
+    assert here.about() is None and len(sent) == 2
+
+
+def test_a_list_of_voices_that_cannot_be_had_is_not_asked_for_at_every_look(monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "sk-test")
+    asked = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request.url.path)
+        raise httpx2.ConnectTimeout("no network")
+
+    voice = V.Voice(httpx2.Client(base_url=V.API, transport=httpx2.MockTransport(handler)))
+    assert voice.voices() == [] and voice.status()["voices"] == [] and len(asked) == 1  # the page looks every few seconds: one wait, not one each time
+    voice.tried -= V.LIST_AGAIN_S
+    assert voice.voices() == [] and len(asked) == 2
+

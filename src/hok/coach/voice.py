@@ -55,6 +55,10 @@ LOCAL_URL = "http://127.0.0.1:8793"  # where `hok voice` listens; HOK_VOICE_URL 
 CLIP_KINDS = (".wav", ".mp3", ".m4a", ".flac")  # as the voice program's own list
 LOCAL = "local:"  # what a local voice's id begins with in the page's menu
 LOCAL_ASK_S = 3.0  # the local service is asked how it is no more often than this
+AWAY_ASK_S = 30.0  # another computer that did not answer is asked again no sooner than this
+AWAY_WAIT_S = 2.0  # and is waited for no longer, whatever the request's own time limits come to: a Mac that slept took 6 to 8 s to say nothing (each of its addresses is tried in turn), every status asked twice, and the page waited behind all of them
+LIST_AGAIN_S = 30.0  # ElevenLabs is asked for the list of voices again no sooner than this after it could not be reached
+LIST_TIMEOUT_S = 5.0
 LOCAL_TIMEOUT_S = 30.0  # a sentence is made on this machine: seconds, and more while the model is still loading
 START_LOCAL = "本地语音没开：按页面上的「启动本地语音」，或在终端运行 uv run hok voice（第一次会下载模型）。"
 SERVICE = ROOT / "tools" / "qwen_voice.py"  # the program that holds the model; its dependencies are written in it and uv makes their environment
@@ -84,6 +88,7 @@ class Voice:
         self.chosen = voice or os.environ.get("HOK_VOICE") or None  # a voice id to use when the page names none
         self.refused = ""  # a key ElevenLabs turned down: not sent again
         self.listed: list[dict] | None = None
+        self.tried = -1e9  # when the list was last asked for and could not be had
         self.made: list[float] = []
         self.lock = threading.Lock()
 
@@ -101,11 +106,12 @@ class Voice:
 
     def voices(self) -> list[dict]:
         """The account's voices as the page lists them, those ElevenLabs has checked in Chinese first. Asked for once; a list that cannot be had is empty, and the chosen voice still speaks."""
-        if self.listed is None and not self.why():
+        if self.listed is None and not self.why() and time.monotonic() - self.tried >= LIST_AGAIN_S:
             k = key()
             try:
-                r = self._client().get("/v2/voices", params={"page_size": 100}, headers={"xi-api-key": k})
-            except Exception:  # noqa: BLE001  no list is not no voice
+                r = self._client().get("/v2/voices", params={"page_size": 100}, headers={"xi-api-key": k}, timeout=LIST_TIMEOUT_S)
+            except Exception:  # noqa: BLE001  no list is not no voice; and the page asks every few seconds, so a service that cannot be reached is not waited for each time
+                self.tried = time.monotonic()
                 return []
             if r.status_code == 401 and "missing_permissions" not in r.text:  # a key that may speak and may not read the list of voices is a good key
                 self.refused = k
@@ -208,14 +214,27 @@ class LocalVoice:
     def about(self) -> dict | None:
         """The service's own account of itself ({"ready", "model", "voices": [{"id", "name"}], ...}), or None when it is not running. Asked at most every few seconds."""
         with self.lock:
-            if time.monotonic() - self.asked >= LOCAL_ASK_S:
-                self.asked = time.monotonic()
-                try:
-                    r = self._client().get("/voices", timeout=2.0 if self.remote else 1.0)
-                    self.said = r.json() if r.status_code == 200 else None
-                except Exception:  # noqa: BLE001  not running is the usual case, not an error
-                    self.said = None
+            silent = self.remote and self.said is None and self.asked > -1e9  # another computer that said nothing last time
+            if time.monotonic() - self.asked >= (AWAY_ASK_S if silent else LOCAL_ASK_S):
+                self.said = self._ask()
+                self.asked = time.monotonic()  # counted from the answer, not from the asking
             return self.said
+
+    def _ask(self) -> dict | None:
+        def get() -> dict | None:
+            try:
+                r = self._client().get("/voices", timeout=2.0 if self.remote else 1.0)
+                return r.json() if r.status_code == 200 else None
+            except Exception:  # noqa: BLE001  not running is the usual case, not an error
+                return None
+
+        if not self.remote:
+            return get()
+        got: list[dict | None] = []
+        asking = threading.Thread(target=lambda: got.append(get()), daemon=True)
+        asking.start()
+        asking.join(AWAY_WAIT_S)
+        return got[0] if got else None  # an answer that comes later is not waited for
 
     def voices(self) -> list[dict]:
         """Its voices, once the model is loaded."""

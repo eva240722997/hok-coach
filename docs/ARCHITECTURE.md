@@ -1239,6 +1239,21 @@ lets deploy the voice model on my macmini"). `tools/voice_host.sh user@host`
 copies the program, uv and the model's folder there over SSH and installs one
 LaunchAgent; the coach is then started with `HOK_VOICE_URL=http://name.local:8793`.
 
+- The other Mac not answering must cost the coach nothing, and once did
+  (2026-12-18). It slept. Its name still resolved, each asking how it was took
+  6 to 8 s to fail (its addresses are tried in turn, each for the request's
+  own 2 s), every look at the voices asked twice, the lookers waited in a
+  line, and `/api/voice` gave no answer in 40 s. The page waited for the
+  voices before choosing a game, so it sat in replay mode with the tablet
+  named in the menu and a voice menu holding the browser's voice alone. Since
+  then: the page does not wait for the voices to show a game; another
+  computer is waited for `AWAY_WAIT_S` (2 s) whatever its addresses, and one
+  that said nothing is asked again after `AWAY_ASK_S` (30 s), not at every
+  look; ElevenLabs' list of voices has 5 s and the same pause after a
+  failure. The coach's own card no longer names the other Mac (the user had
+  dropped it for the coach's voice the day before); with nothing named, the
+  model is looked for on this machine, where nothing listening refuses at
+  once.
 - The program there runs with `--lan --standby`. `--lan` listens on both
   address families and lets in loopback, link-local and private addresses only:
   any other caller is hung up on before a byte is read, a request with an

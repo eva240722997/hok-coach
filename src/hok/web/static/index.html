@@ -394,7 +394,7 @@ async function init() {
   $("speakOn").checked = localStorage.getItem("hok.speak") === "1";
   $("speakRead").checked = localStorage.getItem("hok.speakRead") === "1";
   $("speakSpot").checked = localStorage.getItem("hok.speakSpot") !== "0";
-  await voices();
+  voices();  // not waited for: the voices are asked of other machines, and a slow answer once kept the page from ever showing a game
   $("onlyCalls").checked = localStorage.getItem("hok.onlyCalls") === "1";
   $("coach").classList.toggle("only-calls", $("onlyCalls").checked);
   const ready = st.videos.filter(v => v.ready);

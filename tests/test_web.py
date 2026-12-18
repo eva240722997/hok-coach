@@ -221,6 +221,13 @@ def test_the_page_uses_nothing_a_browser_keeps_for_https_and_localhost():
         assert only_secure not in page.replace("not crypto.randomUUID", ""), only_secure  # the one mention is the comment that says why
 
 
+def test_the_page_shows_a_game_without_waiting_for_the_voices():
+    """The voices are asked of other machines. The page waited for them before choosing a game, and with one of them asleep it sat in replay mode with a device named in the menu."""
+    page = (server.STATIC / "index.html").read_text()
+    start = page[page.index("async function init()") : page.index("async function loadVideo")]
+    assert "voices();" in start and "await voices()" not in start
+
+
 def test_a_port_is_taken_while_something_listens_on_it_and_free_the_moment_it_stops():
     import socket
 
