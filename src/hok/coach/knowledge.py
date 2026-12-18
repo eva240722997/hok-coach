@@ -31,15 +31,27 @@ HERO_HEAD = "这一局的英雄"  # the section of the player's own hero; the ru
 # What a card about a hero is filed under in his section, in the order shown. A card goes under the first of
 # `SORTED_BY` that fits it. The words are the coaches' own, as their cards speak of these things: they sort a card
 # and add nothing to it.
-TOPICS = ("技能和连招", "对线和清线", "抓人和支援", "团战和站位", "出装和铭文", "对位", "其它")
+LANE = "对线、清线和刷野"  # a jungler's lane is his camps: the first hero of the jungle with cards of his own (刘备, 2026-12-18) had his clearing filed under a heading that named waves only
+GEAR = "出装和铭文"
+TOPICS = ("技能和连招", LANE, "抓人和支援", "团战和站位", GEAR, "对位", "其它")
+GEAR_WORDS = ("出装", "装备", "铭文", "裸出", "做出", "预购", "鞋", "金身", "纯法", "半肉", "出肉")
 SORTED_BY = (
     ("对位", lambda c, said, acts: bool(c.vs_heroes) or c.kind == "matchup"),
-    ("出装和铭文", lambda c, said, acts: any(w in said for w in ("出装", "装备", "铭文", "裸出", "做出", "鞋", "金身", "纯法", "半肉"))),
+    (GEAR, lambda c, said, acts: about_gear(c)),
     ("团战和站位", lambda c, said, acts: bool(acts & {"team_fight", "protect_carry", "disengage", "group"}) or any(w in said for w in ("团战", "打团", "站位", "贴脸"))),
     ("抓人和支援", lambda c, said, acts: bool(acts & {"gank", "counter_gank", "ambush", "pick_off", "rotate", "dive"})),
-    ("对线和清线", lambda c, said, acts: bool(acts & {"clear_wave", "hold_wave"}) or any(p in ("opening", "laning") for p in c.phases) or any(w in said for w in ("清线", "补兵", "对线"))),
-    ("技能和连招", lambda c, said, acts: c.kind == "mechanic" or any(w in said for w in ("技能", "连招", "大招", "闪现"))),
+    (LANE, lambda c, said, acts: bool(acts & {"clear_wave", "hold_wave"}) or any(p in ("opening", "laning") for p in c.phases) or any(w in said for w in ("清线", "补兵", "对线")) or (c.kind != "mechanic" and ("farm_own_jungle" in acts or any(w in said for w in ("刷野", "清野"))))),  # how to press the keys while clearing is a skill, not the clearing
+    ("技能和连招", lambda c, said, acts: c.kind == "mechanic" or any(w in said for w in ("技能", "连招", "大招", "闪现", "普攻"))),
 )
+
+
+def about_gear(card: Card) -> bool:
+    """Whether a card is about what to buy or which runes to carry, by its own words.
+
+    A card about an item says 出装 or 铭文 in its title or its situation (docs/CARDS.md): the names of items are
+    too many to list here. One that is also about an enemy hero is filed under 对位, and is still about gear.
+    """
+    return any(w in card.title + card.situation + card.advice for w in GEAR_WORDS)
 
 
 def books(role: str) -> list[str]:

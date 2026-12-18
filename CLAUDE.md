@@ -53,6 +53,8 @@ order and which parts exist.
   video is what fills them. While the player is dead the coach is asked
   about his hero's item cards outright (`agent.shopping`), each card once a
   game: that is when he can shop, and the rules alone did not bring it up.
+  Which cards are about items is read from their words (`knowledge.about_gear`:
+  a card says 出装 or 铭文), never from a list of item names.
   A mode (`coach.agent.MODES`) is what the player wants out of the game: the
   standard one, and 极速刷钱 (`--mode gold`), in which every call is about
   making gold fastest against 1000 a minute. A mode adds a section to the

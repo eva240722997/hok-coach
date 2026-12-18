@@ -68,15 +68,15 @@ def test_a_buff_is_the_junglers_a_laner_is_not_shown_one_among_his_sources_of_go
 
 def test_the_guide_is_one_line_a_point_opens_with_the_players_hero_and_leaves_out_other_heroes(guide):
     text, index = K.digest("jungle", "澜")
-    assert text.splitlines()[:7] == ["# 这一局的英雄：澜", "", "（教学视频里专讲澜的卡片，1 张，按讲的是什么分好了。）", "", "## 对线和清线", "[a-03] 标题a-03｜英雄：澜｜何时：大龙快刷新｜做：先清线再去河道｜因：有线权才打得了龙", ""]
+    assert text.splitlines()[:7] == ["# 这一局的英雄：澜", "", "（教学视频里专讲澜的卡片，1 张，按讲的是什么分好了。）", "", "## 对线、清线和刷野", "[a-03] 标题a-03｜英雄：澜｜何时：大龙快刷新｜做：先清线再去河道｜因：有线权才打得了龙", ""]
     assert text.splitlines()[7:12] == ["# 打野手册", "", "## 一、节奏", "（两位教练说法不同）", "[a-01] 标题a-01｜何时：大龙快刷新｜做：先清线再去河道｜因：有线权才打得了龙（同一点：a-02）"]
     assert text.count("[a-03]") == 1 and "## 英雄" not in text  # his cards are in his own section, and nowhere twice
     assert "a-04" not in text and sorted(index) == ["a-01", "a-02", "a-03"]
     assert K.digest("jungle", "澜")[0] == text  # the same text every time: the model's cache of it holds
     assert "a-03" not in K.digest("jungle", None)[0] and K.digest("jungle", None)[0].startswith("# 打野手册")
     assert K.digest("jungle", "刘备")[0] == K.digest("jungle", None)[0]  # a hero no video has taught has no section
-    assert (K.hero_cards("jungle", "澜"), K.hero_cards("jungle", "刘备"), K.hero_cards("jungle", None)) == ({"对线和清线": 1}, {}, {})
-    assert K.taught() == {"澜": {"对线和清线": 1}, "镜": {"对线和清线": 1}}
+    assert (K.hero_cards("jungle", "澜"), K.hero_cards("jungle", "刘备"), K.hero_cards("jungle", None)) == ({"对线、清线和刷野": 1}, {}, {})
+    assert K.taught() == {"澜": {"对线、清线和刷野": 1}, "镜": {"对线、清线和刷野": 1}}
     assert K.shown(index["a-01"]) == {"id": "a-01", "title": "标题a-01", "advice": "先清线再去河道", "quote": "大龙刷新前三十秒要先清线", "by": "teach_a", "link": ""}
 
 
@@ -105,8 +105,14 @@ def test_a_heros_section_draws_on_every_guide_and_files_each_card_under_what_it_
     assert "b-05" not in text and "b-05" not in index  # what an outline left out stays out
     assert "[b-06] 标题b-06" in text.split("# 打野手册")[1] and "b-04" not in text.split("# 打野手册")[1]  # the point's other card stays in its chapter, his own went to his section
     assert K.hero_cards("jungle", "影") == {"技能和连招": 1, "团战和站位": 1, "出装和铭文": 1, "对位": 1} == K.hero_cards("clash", "影")
-    assert [K.topic(found[i]) for i in ("b-01", "b-02", "b-03", "b-04", "b-06")] == ["技能和连招", "对位", "团战和站位", "出装和铭文", "对线和清线"]
+    assert [K.topic(found[i]) for i in ("b-01", "b-02", "b-03", "b-04", "b-06")] == ["技能和连招", "对位", "团战和站位", "出装和铭文", "对线、清线和刷野"]
     assert K.topic(card("c-01", rationale="x").model_copy(update={"title": "别急", "situation": "任何时候", "advice": "看小地图"})) == "其它"
+    plain = lambda **kw: card("c-02", **{k: v for k, v in kw.items() if k in ("kind", "macro_actions", "vs_heroes")}).model_copy(update={"title": kw.get("title", "别急"), "situation": "任何时候", "advice": kw.get("advice", "看小地图")})  # noqa: E731
+    assert K.topic(plain(macro_actions=["farm_own_jungle"])) == K.topic(plain(advice="刷野先打蓝")) == K.LANE == "对线、清线和刷野"  # a jungler's lane is his camps
+    assert K.topic(plain(advice="空放普攻探草")) == "技能和连招"  # a basic attack is part of a combo
+    assert K.topic(plain(kind="mechanic", advice="刷野或者打架时卡普攻抬手接技能", macro_actions=["farm_own_jungle"])) == "技能和连招"  # how to press the keys while clearing is a skill
+    assert K.about_gear(plain(advice="直接预购魔女")) and K.about_gear(plain(title="出装：反甲")) and not K.about_gear(plain(advice="出反甲"))  # an item's name alone is not known: the card says 出装
+    assert K.topic(plain(title="出装：反甲", vs_heroes=["澜"])) == "对位" and K.about_gear(plain(title="出装：反甲", vs_heroes=["澜"]))  # against one hero, and still about gear
 
 
 def test_a_preset_is_a_hero_of_the_players_own_list_on_his_role(guide, monkeypatch, tmp_path):
@@ -116,7 +122,7 @@ def test_a_preset_is_a_hero_of_the_players_own_list_on_his_role(guide, monkeypat
     K.forget()
     assert K.pools() == {"jungle": ("澜", "刘备"), "mid": ("妲己",)}  # a role the coach has no name for is not one
     assert K.presets() == [
-        {"key": "jungle:澜", "role": "jungle", "hero": "澜", "name": "打野 澜", "cards": 1, "topics": {"对线和清线": 1}},
+        {"key": "jungle:澜", "role": "jungle", "hero": "澜", "name": "打野 澜", "cards": 1, "topics": {"对线、清线和刷野": 1}},
         {"key": "jungle:刘备", "role": "jungle", "hero": "刘备", "name": "打野 刘备", "cards": 0, "topics": {}},  # offered all the same, and said to have no cards
         {"key": "mid:妲己", "role": "mid", "hero": "妲己", "name": "中路 妲己", "cards": 0, "topics": {}},
     ]
@@ -126,7 +132,7 @@ def test_a_preset_is_a_hero_of_the_players_own_list_on_his_role(guide, monkeypat
 def test_the_coach_is_told_what_it_knows_of_the_heros_own_and_teaches_the_hero_the_player_names(guide):
     g = game()
     first = A.turn(g, 10, []).splitlines()[0]
-    assert first.startswith("对局：玩家用澜（打野，刺客）。知识库里专讲澜的卡片有 1 张，在最前面“这一局的英雄”一节（对线和清线 1）。我方：")
+    assert first.startswith("对局：玩家用澜（打野，刺客）。知识库里专讲澜的卡片有 1 张，在最前面“这一局的英雄”一节（对线、清线和刷野 1）。我方：")
     named = A.Game("pov_00000000", "jungle", "刘备", ["瑶"], ["李信"], g.states, seen="澜")  # the page's preset says 刘备, the screen showed 澜
     told = A.turn(named, 10, []).splitlines()
     assert told[0].startswith("对局：玩家用刘备（打野，战士）。知识库里还没有专讲刘备的卡片：按打野的手册教，他的技能、连招、出装不要讲。我方：瑶（辅助/法师）、刘备（战士）。")
@@ -138,16 +144,16 @@ def test_the_coach_is_told_what_it_knows_of_the_heros_own_and_teaches_the_hero_t
 
 
 def test_dead_and_not_yet_spoken_to_the_coach_is_asked_about_the_heros_items_each_card_once_a_game(guide, monkeypatch):
-    found = {"g-01": card("g-01", heroes=["澜"]), "g-02": card("g-02", heroes=["澜"]), "g-03": card("g-03", heroes=["澜"]), "g-04": card("g-04")}
-    for i, advice in (("g-01", "逆风先把鞋做出来"), ("g-02", "后期做出保命装")):
+    found = {"g-01": card("g-01", heroes=["澜"]), "g-02": card("g-02", heroes=["澜"]), "g-03": card("g-03", heroes=["澜"]), "g-04": card("g-04"), "g-05": card("g-05", heroes=["澜"], vs_heroes=["镜"])}
+    for i, advice in (("g-01", "逆风先把鞋做出来"), ("g-02", "后期做出保命装"), ("g-05", "对上他先做出反甲")):
         found[i].advice = advice
-    monkeypatch.setattr(P, "outline", lambda role: P.parse({"jungle": "title: 打野手册\nsources: jungle\n## 英雄：澜\ng-01\ng-02\ng-03\n## 节奏\ng-04\n", "general": "title: 通用\nsources: all_roles\n## 空\n"}[role]))
+    monkeypatch.setattr(P, "outline", lambda role: P.parse({"jungle": "title: 打野手册\nsources: jungle\n## 英雄：澜\ng-01\ng-02\ng-03\ng-05\n## 节奏\ng-04\n", "general": "title: 通用\nsources: all_roles\n## 空\n"}[role]))
     monkeypatch.setattr(P, "pool", lambda sources: (found, []))
     K.forget()
     g = game()
     for x in g.states[50:70]:  # dead from 0:50 to 1:09
         x["s"] = x["s"] | {"me": x["s"]["me"] | {"alive": False, "respawn_in_s": 20}}
-    asked = "玩家阵亡了，这是他这一局里能安心买装备的空档。“这一局的英雄”一节“出装和铭文”里讲出装的卡片：g-01 g-02。按规则里“按这个英雄教”一节逐张看条件，对得上的这一次就说。"
+    asked = "玩家阵亡了，这是他这一局里能安心买装备的空档。“这一局的英雄”一节里讲出装和铭文的卡片：g-01 g-02。按规则里“按这个英雄教”一节逐张看条件，对得上的这一次就说。"
     assert A.shopping(g, 55, []) == asked and A.turn(g, 55, []).endswith("\n\n" + asked)  # the last thing the coach reads
     assert A.shopping(g, 55, [A.Said(20.0, "去河道")]) == asked  # what was said before he died does not count
     assert A.shopping(g, 55, [A.Said(52.0, "复活后跟队友走")]) == ""  # told something since he died: once is enough
@@ -157,7 +163,10 @@ def test_dead_and_not_yet_spoken_to_the_coach_is_asked_about_the_heros_items_eac
     assert A.shopping(g, 55, [A.Said(10.0, "x", cards=("g-01",)), A.Said(20.0, "y", cards=("g-02",))]) == ""  # every item card has been used this game
     assert A.shopping(g, 40, []) == "" and A.shopping(g, 75, []) == ""  # alive: no shop to stand in
     assert A.shopping(A.Game("pov_00000000", "jungle", "镜", [], [], g.states), 55, []) == ""  # a hero with no card about items
-    assert "玩家阵亡了，这是他这一局里能安心买装备的空档" in A.RULES and A.GEAR in K.TOPICS  # the rules explain the request by its own words
+    against = A.Game("pov_00000000", "jungle", "澜", ["瑶"], ["李信", "镜"], g.states)
+    assert K.topic(found["g-05"]) == "对位" and "卡片：g-01 g-02 g-05。" in A.shopping(against, 55, [])  # an item against one enemy hero is asked about in a game that has him, and only there
+    assert "玩家阵亡了，这是他这一局里能安心买装备的空档" in A.RULES and K.GEAR in K.TOPICS  # the rules explain the request by its own words
+    assert all(f"“{t}”" in A.RULES for t in K.TOPICS[:-1])  # ...and name every heading of a hero's section as it is printed
 
 
 def test_the_coach_is_told_every_second_since_it_last_asked_never_after(guide):

@@ -817,7 +817,20 @@ What the model is given, and what it answers:
   told when the two differ. A hero no video has taught has no section, the
   first line of every question says so, and the coach teaches the role: on
   2026-12-18 that was 14 of the 20 presets (all six junglers among them). A
-  teaching video of the hero is what fills one.
+  teaching video of the hero is what fills one: the same day five videos of
+  刘备 gave him 42 cards (114 in all, the rest a jungler's thinking in three
+  losing games), which left 13 without.
+  The first jungler with cards showed three things. His clearing was filed
+  under a heading that named waves only: it is now 对线、清线和刷野, and a card
+  about key presses while clearing stays under skills. The coach put his
+  opening route (a card with a second of the clock in it) and his settings
+  into the briefings of 2:00, 4:30 and 9:30: the rules now have a card for
+  the opening stay in the opening, and a settings card be named in the
+  opening briefing only (asked again at the same moments, and at 13:05 of a
+  game not looked at, neither came back). And an item bought against one
+  enemy hero is filed under 对位: a card about an item or runes says 出装 or
+  铭文 in its own words (`knowledge.about_gear`, `docs/CARDS.md`), and such a
+  card is asked about at a death only in a game that has that enemy.
   While the player is dead the coach is asked about items outright
   (`agent.shopping`): the hero's item cards that no call of this game has
   rested on yet are listed at the end of the question, until he has been told
@@ -833,7 +846,11 @@ What the model is given, and what it answers:
   answered and held back by the pause between calls, so it was asked again); as
   妲己, whose one item card is about the first wave, the coach said nothing and
   wrote that the card did not apply. One earlier call had dropped its card's
-  condition ("大后期").
+  condition ("大后期"). Under 打野 刘备, 12 more questions on two recorded
+  jungle games: the opening call was his own ("回蓝区，24.5 秒存一技能"), dead
+  at 2:56 the call was the first items of his build, and dead at 12:32 of the
+  game not looked at before it was the item a card gives against much magic
+  damage, the coach reading "特别多" as "偏多" of a line-up with one mage.
 - The answer is JSON held to a schema: what matters most right now, whether to
   speak, the fact that set the call off (12 characters at most, or nothing),
   the call itself, which is an action (16 at most), how urgent, and the ids of

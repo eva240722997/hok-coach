@@ -63,6 +63,10 @@ line. Where it is not, leave that point out; do not guess what was meant.
 | `priority` | 1 = the heart of the source, what the coach stresses or repeats; 3 = an ordinary point; 5 = an aside. A guide lists its priority 1 points at the top (速记), so 1 is for the few things the coach himself puts first |
 | `evidence` | One to three places where the coach says it (below) |
 
+A card about what to buy or which runes to carry says 出装 or 铭文 in its
+`title` or its `situation` ("刘备打澜的出装：反甲"): the coach files a hero's
+cards by their words, and an item's name alone tells it nothing.
+
 `situation`, `advice`, `rationale` and `title` are written in the language of the
 video, in plain words, keeping the coach's own terms (线权, 掉点, 提速) and his
 numbers exactly. `confidence`, `patch`, `status`, `trigger` and `related` are left

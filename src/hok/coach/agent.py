@@ -83,7 +83,6 @@ BRIEF_LEAD_S = 8.0  # a stage's briefing is asked for this long before the stage
 BRIEF_MAX = 6  # points in a briefing
 NOW_ONLY = ("last_minute", "farm", "near_me", "fight", "watch", "wave", "camps_back_est_s")  # parts of a state that are said on the last row only
 LANER_BUFF_S = 390.0  # until 6:30 a player who is not the jungler is not shown a buff among his sources of gold. The player's word (2026-12-17): a mid laner or marksman takes no buff early, only small camps. The time is measured: in three games every buff of the player's side that went before 6:33 went with the jungler at it; the first taken without him went at 6:33, 9:05 and 11:52, each a red buff taken by the marksman
-GEAR = "出装和铭文"  # the heading of a hero's section (`knowledge.TOPICS`) his cards about items are under
 GOLD_TARGET = 1000  # gold a minute the 极速刷钱 mode holds the player to (the user's figure; the jungler of the first sample game ended at 999)
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 WITH_FALLBACK = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}  # models whose declined requests the API can re-run on another
@@ -165,9 +164,10 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 
 # 按这个英雄教
 
-输入开头写着玩家这一局用的英雄，和知识库里专讲这个英雄的卡片有多少张。有的话，知识库最前面一节“这一局的英雄”就是这些卡片，按技能和连招、对线和清线、抓人和支援、团战和站位、出装和铭文、对位分好了。玩家的要求：选了英雄，就不只按位置教，还要按这个英雄教，站位、团战、出装都要说到这个英雄头上。
+输入开头写着玩家这一局用的英雄，和知识库里专讲这个英雄的卡片有多少张。有的话，知识库最前面一节“这一局的英雄”就是这些卡片，分在“技能和连招”“对线、清线和刷野”“抓人和支援”“团战和站位”“出装和铭文”“对位”这几个标题下。玩家的要求：选了英雄，就不只按位置教，还要按这个英雄教，站位、团战、出装都要说到这个英雄头上。
 
 - 位置的手册讲这条路怎么打，“这一局的英雄”讲这个英雄怎么打。同一件事两边都有卡片，用英雄的那张；两边说法不一样，照英雄的那张。
+- 英雄的卡片也分时候。讲开局路线、带具体秒数的卡片（开局第几秒做什么、第一轮野怎么刷）只在那个时间之前有用：过了就不要再写进后面的阶段讲解，也不要再拿来提醒。讲操作设置的卡片（设置里开什么、关什么）是进游戏前改的：只在开局的阶段讲解里提，之后不提。每个阶段讲解只挑这个阶段用得上的英雄卡片；这个阶段没有他的卡片，就用位置的卡片。
 - 站位和团战：身边要打团（最后一行有 fight）时，先看这一节“团战和站位”里的卡片，再照“团战站位”一节把它落到这一刻的人和位置上。
 - 技能和连招：照卡片写的顺序和条件说。条件是你看不到的（技能好没好、有没有闪现、几级），原样带给玩家。
 - 出装：只说卡片里写了的装备，连同卡片的条件一起说：卡片写的是“某种情况下先出某件装备”，就把那种情况和那件装备一起说，不要只报装备名。你看不到他已经买了什么，也不知道装备的价钱：不要说“钱够了”，不要自己排出装顺序，不要推荐卡片没提过的装备。出装的话写在阶段讲解里，或者在他阵亡、回城的时候说，那是他能买东西的时候；清线和打架的时候不说。
@@ -612,11 +612,11 @@ def knows(game: Game) -> str:
     cards = K.hero_cards(game.role, game.hero)
     if not cards:
         return f"知识库里还没有专讲{game.hero}的卡片：按{K.ROLE_NAME.get(game.role or '', '位置')}的手册教，他的技能、连招、出装不要讲。"
-    return f"知识库里专讲{game.hero}的卡片有 {sum(cards.values())} 张，在最前面“{K.HERO_HEAD}”一节（{'、'.join(f'{name} {n}' for name, n in cards.items())}）。"
+    return f"知识库里专讲{game.hero}的卡片有 {sum(cards.values())} 张，在最前面“{K.HERO_HEAD}”一节（{'，'.join(f'{name} {n}' for name, n in cards.items())}）。"
 
 
 def shopping(game: Game, i: int, said: list[Said]) -> str:
-    """The request to speak of items, or "" when none is made. It is made while the player is dead and has not been spoken to since he died, the one stretch of a game he can shop in at ease, and only of his hero's own cards about items that no call of this game rested on yet.
+    """The request to speak of items, or "" when none is made. It is made while the player is dead and has not been spoken to since he died, the one stretch of a game he can shop in at ease, and only of his hero's own cards about items that no call of this game rested on yet. A card about an item against one enemy hero (刘备's against 澜) is asked about only in a game that has that enemy.
 
     The rules alone did not do it: of three deaths asked about under the 西施 preset, whose cards name items, one was answered with an item.
     """
@@ -625,7 +625,7 @@ def shopping(game: Game, i: int, said: list[Said]) -> str:
     if not game.hero or not dead(i):
         return ""
     points, index = K.hero_points(game.role, game.hero)
-    about = [c for ids in points if K.topic(index[ids[0]]) == GEAR for c in ids]
+    about = [c for ids in points for c in ids if K.about_gear(index[c]) and (not index[c].vs_heroes or set(index[c].vs_heroes) & set(game.enemies))]
     k = i
     while k > 0 and dead(k - 1) and at(k - 1)["m"] == at(i)["m"]:
         k -= 1
@@ -635,7 +635,7 @@ def shopping(game: Game, i: int, said: list[Said]) -> str:
     left = [c for c in about if c not in told]
     if not left:
         return ""
-    return f"玩家阵亡了，这是他这一局里能安心买装备的空档。“{K.HERO_HEAD}”一节“{GEAR}”里讲出装的卡片：{' '.join(left)}。按规则里“按这个英雄教”一节逐张看条件，对得上的这一次就说。" + (f"这一局已经讲过、不要再讲的：{' '.join(told)}。" if told else "")
+    return f"玩家阵亡了，这是他这一局里能安心买装备的空档。“{K.HERO_HEAD}”一节里讲出装和铭文的卡片：{' '.join(left)}。按规则里“按这个英雄教”一节逐张看条件，对得上的这一次就说。" + (f"这一局已经讲过、不要再讲的：{' '.join(told)}。" if told else "")
 
 
 def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None, mode: Mode = STANDARD) -> str:
