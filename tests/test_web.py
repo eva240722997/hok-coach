@@ -120,6 +120,9 @@ def test_the_page_chooses_the_model_from_a_menu_and_each_model_has_its_own_coach
     assert [m["id"] for m in models] == [*A.OFFERED, "test-model"]  # the menu, and the model the server was started with
     by = {m["id"]: m for m in models}
     assert (by["deepseek-flash"]["by"], by["deepseek-flash"]["signed_in"]) == ("DeepSeek", True)
+    assert (by["deepseek-flash"]["effort"], by["gpt-6.2-sol"]["effort"], by["test-model"]["effort"]) == ("none", "low", "low")  # each model its own, when none was chosen for the server
+    chosen = TestClient(server.create_app(coach, effort="high")).get("/api/coach/status").json()["models"]
+    assert {m["id"]: m["effort"] for m in chosen}["deepseek-flash"] == "high"
     assert not by["gpt-6.2-sol"]["signed_in"] and "OPENAI_API_KEY" in by["gpt-6.2-sol"]["sign_in"]
     ask = lambda t, **kw: client.post("/api/coach/tick", json={"session": "one", "video_id": "pov_aaaaaaaa", "t": t, **kw})  # noqa: E731
     assert ask(33.0).json()["call"] == "第1句" and ask(34.0, model="deepseek-flash").json()["call"] == "第1句"  # the first call of each coach

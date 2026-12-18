@@ -288,7 +288,7 @@ def cmd_judge(args) -> int:
             rows.append(row)
             print(judge.line(row), flush=True)
         path = library.video_dir(meta.id) / judge.store(args.tag)
-        path.write_text(json.dumps({"video": meta.id, "mode": args.mode, "every": args.every, "model": args.model, "effort": args.effort, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+        path.write_text(json.dumps({"video": meta.id, "mode": args.mode, "every": args.every, "model": args.model, "effort": agent.effort_of(args.model, args.effort), "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"{meta.id}: {judge.summary(judge.tally(rows))} -> {path.name}")
         if rows and rows[-1]["out"].get("error"):
             print(f"stopped: {rows[-1]['out'].get('message') or rows[-1]['out']['error']}")
@@ -303,7 +303,7 @@ def cmd_serve(args) -> int:
     if not server.port_free(args.port):
         print(f"port {args.port} is in use by another program; pick another with --port")
         return 1
-    print(f"http://127.0.0.1:{args.port}  (model {args.model}, effort {args.effort}; Ctrl-C stops it)")
+    print(f"http://127.0.0.1:{args.port}  (model {args.model}, effort {args.effort or 'each model its own'}; Ctrl-C stops it)")
     server.serve(args.port, args.model, args.effort, open_page=args.open)
     return 0
 
@@ -547,7 +547,7 @@ def main(argv: list[str] | None = None) -> int:
     ):
         p = sub.add_parser(name, help=text)
         p.add_argument("--model", default="gpt-6.2-sol", help="the model that coaches: gpt-... through OpenAI (OPENAI_API_KEY), deepseek-... through DeepSeek (DEEPSEEK_API_KEY), claude-... through Anthropic (default gpt-6.2-sol; the page's menu has the others)")
-        p.add_argument("--effort", default="low", choices=["none", "low", "medium", "high", "xhigh", "max"], help="how hard it thinks; low keeps a call inside the tick (none: only the GPT models that take it)")
+        p.add_argument("--effort", default=None, choices=["none", "low", "medium", "high", "xhigh", "max"], help="how hard it thinks (default: low, which keeps a GPT call inside the tick; none for deepseek-flash, which is too slow when it thinks). none: no thinking, for the models that take it")
         p.set_defaults(fn=fn)
         if name == "coach":
             p.add_argument("ids", nargs="+")

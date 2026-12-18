@@ -229,15 +229,16 @@ def test_a_gpt_model_is_asked_the_same_thing_through_its_own_sdk(guide):
     assert spent["error"] == "credits" and "余额用完了" in spent["message"]  # not "asked too often": waiting does not bring credit back
 
 
-def fake_deepseek(answer: dict | str | None = None, status: int = 200, finish: str = "stop"):
-    """The OpenAI SDK pointed at DeepSeek, over a transport that answers from here."""
+def fake_deepseek(answer: dict | str | list | None = None, status: int = 200, finish: str = "stop"):
+    """The OpenAI SDK pointed at DeepSeek, over a transport that answers from here. A list is one answer a request, the last one from then on."""
     sent = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         sent.append((request, json.loads(request.content)))
         if status != 200:
             return httpx2.Response(status, json={"error": {"message": "Insufficient Balance", "type": "unknown_error", "code": "invalid_request_error"}})
-        text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
+        said = answer[min(len(sent), len(answer)) - 1] if isinstance(answer, list) else answer
+        text = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
         usage = {"prompt_tokens": 45000, "completion_tokens": 300, "total_tokens": 45300, "prompt_cache_hit_tokens": 42000, "prompt_cache_miss_tokens": 3000, "prompt_tokens_details": {"cached_tokens": 42000}, "completion_tokens_details": {"reasoning_tokens": 200}}
         choice = {"index": 0, "finish_reason": finish, "message": {"role": "assistant", "content": text, "reasoning_content": "想了一下"}}
         return httpx2.Response(200, json={"id": "c1", "object": "chat.completion", "created": 1, "model": "deepseek-flash", "choices": [choice], "usage": usage})
@@ -257,12 +258,21 @@ def test_a_deepseek_model_is_told_the_answers_fields_and_its_own_cache_is_counte
     system, user = body["messages"]
     assert system == {"role": "system", "content": A.RULES + A.KB_HEAD + K.digest("jungle", "澜")[0] + A.shape()}  # the same text every call: what DeepSeek caches by itself
     assert user["role"] == "user" and "state-of-60" in user["content"]
-    assert body["response_format"] == {"type": "json_object"} and body["reasoning_effort"] == "low" and body["max_tokens"] == A.DEEPSEEK_MAX_TOKENS
+    assert body["response_format"] == {"type": "json_object"} and body["reasoning_effort"] == "none" and body["max_tokens"] == A.DEEPSEEK_MAX_TOKENS  # no thinking unless it is asked for: with it a call does not fit in the tick
+    assert (coach.effort, A.Coach(model="deepseek-flash", effort="low").effort, A.Coach().effort) == ("none", "low", "low")
     assert "json" in A.shape() and all(f"- {key}：" in A.shape() for key in A.ANSWER["properties"])  # its JSON mode wants the word and the fields in the prompt
     assert (out["call"], out["urgency"], out["cards"], said) == ("清完中线去下河道", "soon", [], [A.Said(60.0, "清完中线去下河道")])
     assert out["usage"] == {"input": 3000, "cache_read": 42000, "cache_write": 0, "output": 300}
     assert out["cost_usd"] == round((3000 * 0.15 + 300 * 0.60 + 42000 * 0.003) / 1e6, 5)
-    assert A.Coach(fake_deepseek("   ")[0], model="deepseek-flash").tick(game(), 80.0, [])["error"] == "bad_answer"  # it answers with spaces when it has no JSON
+    client, sent = fake_deepseek(["   ", {"speak": True, "call": "回城"}])  # it answers with spaces when it has no JSON: asked once more
+    again = A.Coach(client, model="deepseek-flash").tick(game(), 80.0, [])
+    assert (again["call"], again["asked"], len(sent)) == ("回城", 2, 2) and again["usage"] == {"input": 6000, "cache_read": 84000, "cache_write": 0, "output": 600}  # both askings are paid for
+    client, sent = fake_deepseek("   ")
+    lost = A.Coach(client, model="deepseek-flash").tick(game(), 80.0, [])
+    assert (lost["error"], lost["raw"], len(sent)) == ("bad_answer", "   ", 2)  # and no third time
+    quiet = A.Coach(fake_deepseek({"speak": False, "read": "正在打野"})[0], model="deepseek-flash").tick(game(), 80.0, [])
+    assert (quiet["speak"], quiet["call"]) == (False, "") and "asked" not in quiet and "error" not in quiet  # the fields it left out are empty
+    assert A.Coach(fake_deepseek(["[1]", '{"call": "回城"}'])[0], model="deepseek-flash").tick(game(), 80.0, [])["error"] == "bad_answer"  # JSON, and not an answer
     assert A.Coach(fake_deepseek({"speak": True}, finish="length")[0], model="deepseek-flash").tick(game(), 80.0, [])["message"] == "模型的回答读不出来（输出被截断）"
     broke = A.Coach(fake_deepseek(status=402)[0], model="deepseek-flash").tick(game(), 80.0, [])
     assert broke["error"] == "credits" and "DeepSeek" in broke["message"]

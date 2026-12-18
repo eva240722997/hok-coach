@@ -832,8 +832,10 @@ and differs from the other two in four ways the coach has to know:
 - It takes no schema for the answer, only `response_format: json_object`. The
   answer's fields are written out at the end of the fixed part of the request
   (`agent.shape()`, built from the same `ANSWER` the others are held to), and
-  a field it leaves out is read as empty. An answer that is not JSON comes back
-  as spaces and is reported as unreadable.
+  a field it leaves out when it has nothing to say is read as empty. An answer
+  that cannot be read is asked for once more (`agent.AGAIN`), both askings
+  counted in the cost; the start of one that still cannot be read is kept
+  beside the error (`raw`).
 - It caches the start of a request it has seen before by itself, with no
   breakpoint to set and no charge for writing; `usage.prompt_cache_hit_tokens`
   says how much was read. The rule that the fixed part stays byte-for-byte the
@@ -846,11 +848,35 @@ and differs from the other two in four ways the coach has to know:
   coach gives DeepSeek's client `DEEPSEEK_API_KEY` or nothing: without it the
   call is refused here (`NoSignIn`) and OpenAI's key never goes to DeepSeek.
 
-By its list price (read 2026-12-17: $0.15 in, $0.60 out, $0.003 for cached
-input, per million tokens off-peak) a call in the 极速刷钱 mode would be about
-$0.001 against $0.012 for `gpt-6.2-sol`. That is arithmetic on the other
-model's token counts: no call to DeepSeek has been made, so its speed, how
-much it thinks at low effort and what it says are not known yet.
+Its list price (read 2026-12-17) is $0.15 in, $0.60 out and $0.003 for cached
+input, per million tokens off-peak.
+
+Measured on 2026-12-18 with real calls, the pro jungle game 2:29 to 3:29 in
+the 极速刷钱 mode, a question every 5 s (13 questions a run, off-peak):
+
+| Model, effort | A call | Output tokens | Answered | Spoke | A call costs |
+|---|---|---|---|---|---|
+| `deepseek-flash`, low | 5 to 50 s (10 median) | 600 to 4 700 | 11 of 13, 2 past the 30 s limit | 10 | about $0.0018 |
+| `deepseek-flash`, none (first run) | 0.8 to 4.2 s (1.3 median) | 80 to 150 (450 with a briefing) | 10 of 13, 3 unreadable | 10 | about $0.0007 |
+| `deepseek-flash`, none (second run) | about the same | about 100 | 13 of 13 | 12 | about $0.0007 |
+| `gpt-6.2-sol`, low (the earlier judged run) | 2.1 to 8.4 s (2.9 median) | 70 to 150 (430 with a briefing) | 13 of 13 | 5 | about $0.012 |
+
+What followed from it:
+
+- Thinking does not fit in the tick, so `deepseek-flash` is asked without it
+  unless an effort is chosen (`agent.EFFORT_OF`); the page's menu shows each
+  model's effort.
+- The three unreadable answers of the first run did not come again in 19
+  further questions (6 replayed, 13 in the second run), so what DeepSeek wrote
+  in them was never seen. Its own documentation says its JSON mode sometimes
+  answers with blank space and to ask again; that is what `AGAIN` does. The
+  retry has only been run against a scripted answer.
+- The guide's 34 432 tokens (by DeepSeek's count; 42 118 by OpenAI's) were read
+  from its cache on every call after the first of a run.
+- It speaks at almost every question where the GPT model stays silent while the
+  player is already doing the right thing, and it calls camps 野猪 and 蓝区动物,
+  words the state does not give it. The rules were written and judged on the
+  GPT model; nothing in them has been changed or judged for this one.
 
 Measured on 2026-12-16 with real calls on the three games:
 

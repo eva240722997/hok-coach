@@ -284,10 +284,16 @@ judge` too) takes the same names:
 
 The state and the role's guide are sent as text, the video is not. With the
 default model a call takes 3 to 5 s (7 to 9 with a briefing) and a 16-minute
-game asked every 5 s costs about $2. `deepseek-flash` lists at a thirteenth
-of that price a token or less (twice that in DeepSeek's peak hours, 01:00
-to 04:00 and 06:00 to 10:00 UTC on weekdays); what it says and how long it
-takes have not been measured here yet.
+game asked every 5 s costs about $2.
+
+`deepseek-flash` is asked without thinking unless `--effort` says otherwise:
+that way a call takes 0.8 to 4.2 s (1.3 median) and costs about $0.0007, some
+$0.15 for a 16-minute game (twice that in DeepSeek's peak hours, 01:00 to
+04:00 and 06:00 to 10:00 UTC on weekdays). Thinking at `low` it took 10 s a
+call and ran past the time limit twice in 13. On the one minute both models
+were asked about it spoke 12 times in 13 where `gpt-6.2-sol` spoke 5, and it
+names camps in words the state does not use: the rules were written and judged
+on the GPT model, not on this one.
 
 ## Teaching videos and articles: transcript and cards
 

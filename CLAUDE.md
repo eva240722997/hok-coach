@@ -45,7 +45,9 @@ order and which parts exist.
   changes goes in the user message.
   The model is a GPT one by default (`OPENAI_API_KEY`); the page's menu and
   `--model` also take `deepseek-flash` (`DEEPSEEK_API_KEY`) and the Claude
-  ones. A provider is given its own key only, never another's. A model for
+  ones. A model thinks at `low` unless `agent.EFFORT_OF` gives it its own
+  default (`deepseek-flash`: none, measured) or `--effort` is given.
+  A provider is given its own key only, never another's. A model for
   the menu goes in `agent.OFFERED` with its list price in `agent.PRICE`, read
   off the provider's own page on the day, not remembered. A call to any of
   them spends the user's money: keep test runs to a few ticks, and say

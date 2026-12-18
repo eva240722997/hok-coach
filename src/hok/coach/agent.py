@@ -31,7 +31,9 @@ OpenAI SDK (`OPENAI_API_KEY`), `deepseek-...` through the same SDK pointed at De
 (`DEEPSEEK_API_KEY`), `claude-...` through the Anthropic SDK (`ant auth login`, or
 `ANTHROPIC_API_KEY`). All are told the same thing and held to the same answer. DeepSeek
 takes no schema for the answer, so its fields are spelled out at the end of what it is
-told, and it caches the unchanging start of a request by itself.
+told, an answer that cannot be read is asked for once more, and it caches the unchanging
+start of a request by itself. It is asked without thinking unless an effort is chosen
+(`EFFORT_OF`): with it a call does not fit in the tick.
 """
 
 from __future__ import annotations
@@ -51,12 +53,15 @@ from . import knowledge as K
 
 MODEL = "gpt-6.2-sol"  # the user's choice of provider (2026-12-16); of its models the quickest and best grounded on the first games. `--model claude-opus-5-5` for Claude
 EFFORT = "low"  # the answer is one line and is wanted within the tick
+EFFORT_OF = {"deepseek-flash": "none"}  # a model's own effort when none is chosen. Measured 2026-12-18 on 13 questions in a row: DeepSeek Flash thinking at low took 5 to 50 s a call (10 median, 2 past the time limit) and wrote 600 to 4 700 tokens; without thinking 0.8 to 4.2 s (1.3 median) and about 100
+AGAIN = {"deepseek": 1}  # how often an answer that cannot be read is asked for once more: a provider that takes no schema sometimes sends none (3 of 13 in the first run, none in the next 19)
 OPENAI = ("gpt-", "chatgpt-", "o1", "o3", "o4")  # model names that go to OpenAI
 DEEPSEEK = ("deepseek-",)  # and to DeepSeek: its API takes the OpenAI SDK's chat calls at another address
 DEEPSEEK_URL = "https://api.deepseek.com"
 WHO = {"openai": "OpenAI", "deepseek": "DeepSeek", "anthropic": "Claude"}
 KEY = {"openai": "OPENAI_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}  # the environment variable each provider's calls are signed with
 MAX_TOKENS = 3000  # the model's thinking counts toward it, and a briefing is a few hundred
+RAW_KEPT = 600  # characters of an answer that could not be read, kept beside the error to see what the model wrote
 DEEPSEEK_MAX_TOKENS = 8000  # its thinking counts toward the limit too, and how much it thinks at low effort has not been measured
 TIMEOUT_S = 30.0
 EVERY_S = 5.0
@@ -330,6 +335,20 @@ def provider(model: str) -> str:
     return "openai" if model.startswith(OPENAI) else "deepseek" if model.startswith(DEEPSEEK) else "anthropic"
 
 
+def effort_of(model: str, chosen: str | None = None) -> str:
+    """How hard `model` thinks: what was chosen, or the model's own default."""
+    return chosen or EFFORT_OF.get(model, EFFORT)
+
+
+def answer(text: str) -> dict | None:
+    """A model's answer as its fields, or None when it is not one: not JSON, not an object, without the decision to speak, or speaking with nothing to say."""
+    try:
+        a = json.loads(text)
+    except ValueError:
+        return None
+    return a if isinstance(a, dict) and "speak" in a and ("call" in a or not a["speak"]) else None
+
+
 def price(model: str, at: datetime | None = None) -> tuple[float, ...] | None:
     """$ per million tokens (input, output, cache read, cache write) at the moment `at`, now when not given."""
     p = PRICE.get(model)
@@ -508,10 +527,10 @@ def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, bri
 class Coach:
     """Asks the model. One of these serves every game; what was said in a game is kept by the caller."""
 
-    def __init__(self, client=None, model: str = MODEL, effort: str = EFFORT):
+    def __init__(self, client=None, model: str = MODEL, effort: str | None = None):
         self.client = client
         self.model = model
-        self.effort = effort
+        self.effort = effort_of(model, effort)
         self.provider = provider(model)
 
     def _client(self):
@@ -608,26 +627,35 @@ class Coach:
         said[:] = [x for x in said if x.g < now["g"]]  # after a jump back, what was said later was not said yet
         stage = stage_at(now["g"]) if brief else None if brief is False else due(now["g"], said)
         started = time.monotonic()
+        usage = dict.fromkeys(("input", "cache_read", "cache_write", "output"), 0)
         try:
-            got = self._send(self.request(game, i, said, since_t, stage, mode))
+            request = self.request(game, i, said, since_t, stage, mode)
+            for asked in range(1, 2 + AGAIN.get(self.provider, 0)):
+                got = self._send(request)
+                for k in usage:  # every asking is paid for
+                    usage[k] += got["usage"][k]
+                if got["stopped"] or answer(got["text"]) is not None:
+                    break
         except Exception as e:  # noqa: BLE001  every failure becomes a line in the coach's column, never a dead page
             return out | _failure(e, self.model) | {"latency_s": round(time.monotonic() - started, 2)}
         out["latency_s"] = round(time.monotonic() - started, 2)
         out["model"] = got["model"]
-        usage = out["usage"] = got["usage"]
+        out["usage"] = usage
+        if asked > 1:
+            out["asked"] = asked
         p = price(self.model)
         out["cost_usd"] = round((usage["input"] * p[0] + usage["output"] * p[1] + usage["cache_read"] * p[2] + usage["cache_write"] * p[3]) / 1e6, 5) if p else None
         if got["stopped"] == "refusal":
             return out | {"error": "refusal", "message": "模型拒绝了这一次请求"}
         try:
-            a = json.loads(got["text"])
-            call = str(a["call"]).strip()
+            a = None if got["stopped"] == "max_tokens" else answer(got["text"])  # an answer that was cut off is not one, whatever of it can be read
+            call = str(a.get("call") or "").strip()  # a model held to no schema may leave fields out when it has nothing to say
             fact = str(a.get("fact") or "").strip().rstrip("，,。.！!：:")
             speak = bool(a["speak"]) and bool(call)
             cited = _ids(a.get("cards") or [])  # a model held to no schema may leave the list out
             points = [(str(x.get("text") or "").strip(), _ids(x.get("cards") or [])) for x in (a.get("brief") or [] if stage else [])][:BRIEF_MAX]
         except (ValueError, KeyError, TypeError, AttributeError):
-            return out | {"error": "bad_answer", "message": "模型的回答读不出来" + ("（输出被截断）" if got["stopped"] == "max_tokens" else "")}
+            return out | {"error": "bad_answer", "message": "模型的回答读不出来" + ("（输出被截断）" if got["stopped"] == "max_tokens" else ""), "raw": got["text"][:RAW_KEPT]}
         _, index = K.digest(game.role or K.GENERAL, game.hero)
         out |= {
             "speak": speak,

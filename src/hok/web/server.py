@@ -47,11 +47,11 @@ class Tick(BaseModel):
     model: str | None = None  # one of the page's menu; the one the server was started with when not given
 
 
-def create_app(coach: A.Coach | None = None, make=None) -> FastAPI:
-    """`coach` asks the model the server was started with; `make(model)` gives the coach for another model of the page's menu."""
+def create_app(coach: A.Coach | None = None, make=None, effort: str | None = None) -> FastAPI:
+    """`coach` asks the model the server was started with; `make(model)` gives the coach for another model of the page's menu. `effort`: how hard every model thinks, each its own default when not given."""
     app = FastAPI(title="HoK coach", docs_url=None, redoc_url=None, openapi_url=None)
-    coach = coach or A.Coach()
-    make = make or (lambda model: A.Coach(model=model, effort=coach.effort))
+    coach = coach or A.Coach(effort=effort)
+    make = make or (lambda model: A.Coach(model=model, effort=effort))
     coaches = {coach.model: coach}
     offered = list(dict.fromkeys((*A.OFFERED, coach.model)))
     games: dict[tuple[str, str | None], A.Game] = {}
@@ -137,7 +137,7 @@ def create_app(coach: A.Coach | None = None, make=None) -> FastAPI:
             "every_s": A.EVERY_S,
             "signed_in": A.signed_in(coach.model),
             "sign_in": A.sign_in(coach.model),
-            "models": [{"id": m, "by": A.WHO[A.provider(m)], "signed_in": A.signed_in(m), "sign_in": A.sign_in(m)} for m in offered],
+            "models": [{"id": m, "by": A.WHO[A.provider(m)], "effort": coach.effort if m == coach.model else A.effort_of(m, effort), "signed_in": A.signed_in(m), "sign_in": A.sign_in(m)} for m in offered],
             "roles": K.ROLE_NAME,
             "guides": {r: K.books(r) for r in K.ROLE_NAME},
             "modes": {m.key: {"name": m.name, "gold_per_min": m.gold_per_min} for m in A.MODES.values()},
@@ -183,11 +183,11 @@ def port_free(port: int) -> bool:
     return True
 
 
-def serve(port: int = PORT, model: str = A.MODEL, effort: str = A.EFFORT, open_page: bool = False) -> None:
+def serve(port: int = PORT, model: str = A.MODEL, effort: str | None = None, open_page: bool = False) -> None:
     import uvicorn
 
     if open_page:
         import webbrowser
 
         threading.Timer(1.0, webbrowser.open, [f"http://127.0.0.1:{port}"]).start()
-    uvicorn.run(create_app(A.Coach(model=model, effort=effort)), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(create_app(A.Coach(model=model, effort=effort), effort=effort), host="127.0.0.1", port=port, log_level="warning")

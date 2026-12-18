@@ -172,7 +172,7 @@ function signInNotice() {  // the model chosen in the menu, when its sign-in can
 async function init() {
   st.status = await (await fetch("/api/coach/status")).json();
   st.videos = await (await fetch("/api/videos")).json();
-  $("model").innerHTML = st.status.models.map(m => `<option value="${esc(m.id)}">${esc(m.id)} · ${esc(st.status.effort)}${m.signed_in ? "" : "（没登录）"}</option>`).join("");
+  $("model").innerHTML = st.status.models.map(m => `<option value="${esc(m.id)}">${esc(m.id)} · ${esc(m.effort)}${m.signed_in ? "" : "（没登录）"}</option>`).join("");
   $("model").value = st.status.models.some(m => m.id === localStorage.getItem("hok.model")) ? localStorage.getItem("hok.model") : st.status.model;
   $("role").innerHTML = `<option value="">没选</option>` + Object.entries(st.status.roles).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
   $("video").innerHTML = st.videos.map(v => `<option value="${v.id}" ${v.ready ? "" : "disabled"}>${esc(v.hero || "?")} · ${esc(v.title.slice(0, 44))}${v.ready ? "" : "（还没处理）"}</option>`).join("");
