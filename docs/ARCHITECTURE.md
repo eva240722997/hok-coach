@@ -1060,6 +1060,79 @@ bf16 weights; one voice, a clip of the Mac's own 婷婷 voice made as a stand-in
   characters was ready to play 1.5 s after it was asked for, against 0.8 to
   0.9 s from ElevenLabs. The first sound exists after 0.17 s, so sending the
   sound as it is made would take over a second off; that is not built.
+
+Making a voice (2026-12-17, the user: "build me a web app for training voice,
+input is like voice name, wav file loading, and click start training"). The
+model is not trained: it speaks in the voice of the clip it is handed. So the
+page (`/voice`, `coach.clips`) cuts a clip out of the recording it is given: 6
+to 12 s of talk between two pauses, at an even loudness, one channel at 24 kHz.
+The words are kept beside it only when they can be the clip's own (the stretch
+was named, or the whole recording was kept). Whose voice a recording holds
+cannot be told from the file, so the person adding it says, nothing is kept
+without that, and what they said is written beside the clip. A removed voice
+leaves the menu and goes to `data/voice/.removed/`.
+
+A sentence that runs on. With words beside a clip that are only part of what
+the clip says, the model sometimes did not end the sentence and filled its
+whole allowance with sound: the same 23 characters said 12 times each way gave
+19.2 s of sound twice with part of the words, and never with all of them or
+with none (5.5 to 6.5 s). The program cannot know the words are wrong, so it
+watches the result: a sentence whose sound fills three quarters of its
+allowance is said again by the sound of the clip alone (`ran_on`), and the
+answer says so (`X-Again`, shown once on the voice page).
+
+The model on another Mac of the house (2026-12-17, the user: "i have a macmini,
+lets deploy the voice model on my macmini"). `tools/voice_host.sh user@host`
+copies the program, uv and the model's folder there over SSH and installs one
+LaunchAgent; the coach is then started with `HOK_VOICE_URL=http://name.local:8793`.
+
+- The program there runs with `--lan --standby`. `--lan` listens on both
+  address families and lets in loopback, link-local and private addresses only:
+  any other caller is hung up on before a byte is read, a request with an
+  `Origin` (a web page, even one of the house) is refused, so is a POST that is
+  not JSON, and so is a `Host` that is not an address or a `.local` name.
+  Anyone on the home network can make it speak or stop; that is the same trust
+  the Home Toolbox page already has.
+- `--standby` waits without the model: `POST /start` loads it, `POST /stop`
+  ends the program, which gives all the memory back, and launchd starts it
+  again, waiting. So the page's button means the same as on this machine:
+  start is "load the model", stop is "free the memory". The coach never runs a
+  program on the other Mac.
+- The voices stay on the machine the coach runs on. Each sentence goes with
+  its voice's clip and words (`LocalVoice._clip`, a 0.3 MB clip adds under
+  0.1 s); the other Mac reads the clip through a file that is gone again at
+  once and keeps the sound of the last eight in memory. One clip may live in
+  its own folder so that the model is tried once as it loads.
+- The model is a plain folder there, read with `HF_HUB_OFFLINE=1` and
+  `uv run --offline`: after the install nothing is fetched. The install
+  fetches Python 3.12 and the program's 48 packages from PyPI (about 1 GB).
+- No password: the other Mac's user allows this Mac's SSH key themselves, and
+  nothing needs sudo. A LaunchAgent runs while that user is logged in at the
+  Mac; a daemon that starts before login would need sudo and was left out.
+- Listening on IPv4 alone cost over a second a request: a `.local` name gives
+  its IPv6 addresses first, and each was refused only after 0.2 to 1 s.
+
+Measured on a Mac mini (M4, 10 cores, 16 GB, the bf16 weights, the stand-in
+voice sent with each sentence), asked from the coach's own code on the M5 Max:
+
+| Sentence | First sound made after | Whole sentence back in | Takes to say |
+|---|---|---|---|
+| 6 characters | 0.78 s | 1.91 s | 1.4 s |
+| 9 characters | 0.77 s | 2.46 s | 2.0 s |
+| a call, 20 characters | 0.75 s | 5.53 s | 5.2 s |
+| a call, 25 characters | 0.76 s | 6.29 s, 6.48 s | 6.0 s, 6.2 s |
+
+- It makes speech about as fast as it is said, against three and a half times
+  on the M5 Max, so a call is heard about 4 s later than from this machine.
+  Loading took 39 s the first time and 8 s after that; reading its state by
+  name takes 0.01 to 0.08 s.
+- At that speed the page waiting for the whole sentence is the whole delay.
+  Sending the sound as it is made would let a call start after 0.8 s, with the
+  making just keeping ahead of the playing. Not built. A smaller model (the
+  0.6B Base, or 4-bit weights) was not tried either.
+- Not checked: a caller from outside the home network (none was at hand; the
+  rule is tested on addresses, `tests/test_voice_service.py`), the Mac after a
+  restart, and how it sounds.
 - Not checked: how it sounds (the player's ear), a whole game of it, the
   memory it holds, and the smaller weights (8-bit 3.1 GB, 4-bit 2.3 GB).
 - One fault was found by the first real run and by no test: the coach asked

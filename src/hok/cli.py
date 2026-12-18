@@ -319,7 +319,15 @@ def cmd_voice(args) -> int:
     if args.what == "stop":
         print("stopped" if local.stop()["state"] == "off" else "it did not stop")
         return 0
+    if args.what == "start" or (local.remote and args.what is None):  # on another computer its program is kept running: all there is to do from here is ask it to load the model
+        try:
+            local.start()
+        except V.VoiceError as e:
+            print(e.message)
+            return 1
     state = local.state()
+    if local.remote and args.what is None:
+        args.what = "status"
     if args.what == "status" or state["state"] != "off":
         print(f"{local.url}: {state['state']}" + (f" ({state['note']})" if state["note"] else "") + (f", {state['model']}" if state["model"] else ""))
         for v in local.voices():
@@ -667,7 +675,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--live-lan", action="store_true", help="live mode: let the page opened from another machine start, stop and see a device's screen too (by default only this machine's browser may)")
 
     p = sub.add_parser("voice", help="the voice model on this machine (Qwen3-TTS) that reads the coach's calls aloud: run it, say how it is, stop it")
-    p.add_argument("what", nargs="?", choices=["status", "stop"], help="status: how it is and its voices. stop: end it. Neither: run it here until Ctrl-C")
+    p.add_argument("what", nargs="?", choices=["status", "stop", "start"], help="status: how it is and its voices. stop: end it. start: load the model of a program that waits (another computer's, HOK_VOICE_URL). Neither: run it here until Ctrl-C")
     p.set_defaults(fn=cmd_voice)
 
     p = sub.add_parser("live", help="a phone's or tablet's screen over adb, watched and never touched: the devices, a look at one's screen, a recording of a game")

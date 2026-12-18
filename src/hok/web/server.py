@@ -26,17 +26,20 @@ not the screen, unless the server was started with `--live-lan`.
 from __future__ import annotations
 
 import re
+import tempfile
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from .. import library
 from .. import state as S
 from ..coach import agent as A
+from ..coach import clips as C
 from ..coach import knowledge as K
 from ..coach import voice as V
 from ..live import screen as SC
@@ -47,6 +50,7 @@ STATIC = Path(__file__).parent / "static"
 ID = re.compile(r"[a-z]+_[0-9a-f]{8}")
 NOT_GAMES = (VideoKind.TEACHING, VideoKind.ARTICLE)  # the knowledge base, not games to coach
 SESSIONS = 32  # how many pages' memories of what the coach said are kept
+UPLOAD_MAX = 500 * 1024 * 1024  # bytes of a recording loaded to make a voice of: half an hour of uncompressed sound
 LOCAL = ("127.0.0.1", "localhost", "[::1]", "testserver")  # the names this machine's own browser reaches the page by (the last: the tests' client)
 NEEDS = (("hud.json", "hok hud"), ("minimap.json", "hok map"), (S.STORE, "hok state"))  # deaths.json (`hok dead`) is not one: a layout without the portraits has none, and the game can still be watched
 
@@ -64,6 +68,10 @@ class Tick(BaseModel):
 class Watch(BaseModel):
     serial: str  # a device `/api/live` lists
     record: bool = False  # also record the screen into the library
+
+
+class Words(BaseModel):
+    words: str = ""
 
 
 class Say(BaseModel):
@@ -104,6 +112,13 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
         origin = request.headers.get("origin")
         if origin and origin.split("://", 1)[-1] != request.headers.get("host"):  # another site's page, open in this machine's browser, asking in the player's name
             raise HTTPException(403, "not from the coach's own page")
+
+    def keeper(request: Request) -> None:
+        """For what only the person at this machine does: adding, hearing and removing the voices. The page opened here, whatever else was opened to the home network; a recording is somebody's voice."""
+        host = request.headers.get("host", "")
+        if not (host.rsplit(":", 1)[0] in LOCAL or host in LOCAL):
+            raise HTTPException(403, "声音只能在运行教练的这台电脑上管理")
+        own_page(request)
 
     def local(request: Request) -> None:
         if not here(request):
@@ -287,7 +302,66 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
             audio, took = voice.say(req.text, req.voice)
         except V.VoiceError as e:
             return JSONResponse({"error": e.error, "message": e.message}, status_code=e.status)
-        return Response(audio, media_type=took.get("type") or "audio/mpeg", headers={"Cache-Control": "no-store", "X-Voice-Chars": str(took["chars"]), "X-Voice-Cost": str(took["cost_usd"] or 0), "X-Voice-Seconds": str(took["latency_s"])})
+        return Response(audio, media_type=took.get("type") or "audio/mpeg", headers={"Cache-Control": "no-store", "X-Voice-Chars": str(took["chars"]), "X-Voice-Cost": str(took["cost_usd"] or 0), "X-Voice-Seconds": str(took["latency_s"]), "X-Voice-Again": "1" if took.get("again") else "0"})
+
+    @app.get("/voice")
+    def voice_page():
+        """The voices' own page: a recording is loaded and made a voice (`coach.clips`)."""
+        return FileResponse(STATIC / "voice.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/voices")
+    def voices_list(request: Request):
+        keeper(request)
+        return {"voices": C.listing(), "min_s": C.MIN_S, "max_s": C.MAX_S}
+
+    @app.post("/api/voices")
+    async def voices_add(request: Request, name: str = "", mine: bool = False, words: str = "", start: float | None = None, end: float | None = None, source: str = ""):
+        """A recording, the request's body, made a voice. It must come as `application/octet-stream`: a form that another site's page could send by itself is not taken."""
+        keeper(request)
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/octet-stream":
+            raise HTTPException(415, "the recording goes as application/octet-stream")
+        if int(request.headers.get("content-length") or 0) > UPLOAD_MAX:
+            raise HTTPException(413, "录音文件太大了：最多 500 MB")
+        with tempfile.NamedTemporaryFile(suffix=".recording", delete=False) as tmp:
+            held, size = Path(tmp.name), 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > UPLOAD_MAX:
+                    break
+                tmp.write(chunk)
+        try:
+            if size > UPLOAD_MAX:
+                raise HTTPException(413, "录音文件太大了：最多 500 MB")
+            return await run_in_threadpool(lambda: C.add(held, name, mine=mine, words=words, start=start, end=end, origin=Path(source).name[:120]))
+        except C.Refused as e:
+            return JSONResponse({"message": str(e)}, status_code=400)
+        finally:
+            held.unlink(missing_ok=True)
+
+    @app.get("/api/voices/{name}/clip")
+    def voices_clip(name: str, request: Request):
+        keeper(request)
+        found = C.clip(name)
+        if found is None:
+            raise HTTPException(404, "no such voice")
+        return FileResponse(found, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/voices/{name}/words")
+    def voices_words(name: str, req: Words, request: Request):
+        keeper(request)
+        try:
+            return C.set_words(name, req.words)
+        except C.Refused as e:
+            return JSONResponse({"message": str(e)}, status_code=404)
+
+    @app.post("/api/voices/{name}/remove")
+    def voices_remove(name: str, request: Request):
+        """Out of the menu; the files are moved aside, not deleted."""
+        keeper(request)
+        try:
+            return {"moved": C.remove(name)}
+        except C.Refused as e:
+            return JSONResponse({"message": str(e)}, status_code=404)
 
     @app.post("/api/coach/tick")
     def tick(req: Tick):

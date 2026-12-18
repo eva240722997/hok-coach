@@ -326,6 +326,29 @@ with the clip's words, and `<name>` is in the menu. Use your own voice or a
 made one, not someone else's; `docs/VOICE_RUNBOOK.md` has the steps. A call of 20 characters is ready 1.5 to 1.9 s
 after it is shown and takes 5 to 6 s to say.
 
+声音管理 on the page (`/voice`) makes a voice from a recording you load: give
+it a name, the file, and the words said in it if you have them. Nothing is
+trained: the model speaks in the voice of the clip it is handed, so the page
+cuts 6 to 12 s of even talk between two pauses and keeps that. It asks whose
+voice the recording holds and keeps nothing without an answer.
+
+The model can do its work on another Mac of the house and leave this one's
+memory and GPU to the readers:
+
+```bash
+tools/voice_host.sh user@name.local        # copies the program and the model there, and keeps it running
+HOK_VOICE_URL=http://name.local:8793 uv run hok serve
+```
+
+The other Mac needs Apple Silicon, Remote Login on, and this Mac's SSH key
+allowed for that user (`ssh-copy-id user@name.local`, typed by you: no password
+goes through the coach or its tools). Its program answers the home network's
+addresses only, never a web page, and waits without the model in memory: the
+page's button then reads `name 语音` and loads it there (8 s) or lets it go.
+The voices stay in `data/voice/` here and go with each sentence. Speed is that
+Mac's: an M4 mini makes speech about as fast as it is said, so a call of 20
+characters is heard 5.5 s after it is shown, against 1.5 s on an M5 Max.
+
 ElevenLabs is the paid choice in the same menu, with `ELEVENLABS_API_KEY` set
 (`--voice-model`, default `eleven_v4_turbo`): $0.04 per 1 000 characters by
 the list price, about $0.0008 for a call and $0.004 with its explanation, and
@@ -399,7 +422,7 @@ src/hok/live/     live use: screen (a device's screen over adb, watched only), e
 src/hok/minimap/  minimap hero recognition: locate, synth, detector, identify, reader, review; layers (towers, camps, buffs, river monsters, minions)
 src/hok/knowledge/  teaching videos: subtitles (transcript), cards (load and check), playbook (study guide from cards)
 src/hok/hud/      HUD numbers: layout, roster, digit reader, whole-video read, timeline, review, score
-tools/            qwen_voice.py: the voice model's own program, with its own dependencies (run by `hok voice` and the page's button)
+tools/            qwen_voice.py: the voice model's own program, with its own dependencies (run by `hok voice` and the page's button); voice_host.sh puts it on another Mac of the house
 tests/            the timeline and cleaning rules, the minimap layer rules, the subtitle and card rules
 kb/               knowledge base: hero table, player profile, taxonomy, glossary; cards and playbooks (local only)
 data/             videos, assets, datasets, golden frames (local only)

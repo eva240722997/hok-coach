@@ -354,3 +354,37 @@ def test_a_device_that_cannot_be_watched_is_said_so_and_nothing_is_left_on(table
     silent = c.post("/api/live/start", json={"serial": "T1"})
     assert silent.status_code == 409 and silent.json() == {"error": "stream", "message": "设备没有送出画面：没有回应"}
     assert c.get("/api/live").json()["session"] is None
+
+
+def test_a_recording_loaded_at_the_voices_page_becomes_a_voice_and_only_at_this_machine(tmp_path, monkeypatch):
+    from test_clips import SENTENCE, recording
+
+    from hok.coach import clips as C
+
+    if C.subprocess.run(["which", "ffmpeg"], capture_output=True).returncode:
+        pytest.skip("ffmpeg reads the recordings")
+    monkeypatch.setattr(C, "VOICES", tmp_path / "voice")
+    client = TestClient(server.create_app(Quiet(), voice=Loud()))
+    page = client.get("/voice").text
+    assert 'id="mine"' in page and 'id="go"' in page and 'href="/voice"' in (server.STATIC / "index.html").read_text()
+    body, raw = recording(tmp_path / "rec.wav", SENTENCE).read_bytes(), {"content-type": "application/octet-stream"}
+    ask = {"name": "我的声音", "mine": "1", "words": "原话", "source": "rec.wav"}
+    assert client.get("/api/voices").json()["voices"] == []
+    assert client.get("/api/voices", headers=AWAY).status_code == 403  # a recording is somebody's voice: not for the other machines at home
+    assert client.post("/api/voices", params=ask, content=body, headers=raw | AWAY).status_code == 403
+    assert client.post("/api/voices", params=ask, content=body, headers=raw | {"origin": "http://evil.example"}).status_code == 403
+    assert client.post("/api/voices", params=ask, content=body, headers={"content-type": "text/plain"}).status_code == 415  # what another site's page could send by itself
+    unsaid = client.post("/api/voices", params=ask | {"mine": "0"}, content=body, headers=raw)
+    assert unsaid.status_code == 400 and "自己的声音" in unsaid.json()["message"] and not (tmp_path / "voice").exists()
+
+    made = client.post("/api/voices", params=ask, content=body, headers=raw).json()
+    assert (made["name"], made["seconds"], made["words"], made["whole"], made["source"]) == ("我的声音", 8.7, "原话", True, "rec.wav")
+    assert [v["name"] for v in client.get("/api/voices").json()["voices"]] == ["我的声音"]
+    assert client.post("/api/voices", params=ask, content=body, headers=raw).status_code == 400  # the name is taken
+    clip = client.get("/api/voices/我的声音/clip")
+    assert clip.status_code == 200 and clip.content[:4] == b"RIFF"
+    assert client.get("/api/voices/我的声音/clip", headers=AWAY).status_code == 403 and client.get("/api/voices/nobody/clip").status_code == 404
+    assert client.post("/api/voices/我的声音/words", json={"words": "改过的原话"}).json()["words"] == "改过的原话"
+    assert client.post("/api/voices/我的声音/remove", headers=AWAY).status_code == 403
+    assert sorted(client.post("/api/voices/我的声音/remove").json()["moved"]) == ["我的声音.json", "我的声音.txt", "我的声音.wav"]
+    assert client.get("/api/voices").json()["voices"] == [] and client.post("/api/voices/我的声音/remove").status_code == 404

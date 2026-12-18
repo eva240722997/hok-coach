@@ -62,7 +62,16 @@ order and which parts exist.
   through MLX, a program of its own with its own dependencies; `uv run hok
   voice`, or the page's 本地语音 button, which starts and stops it). It speaks
   in the voice of a clip in `data/voice/` (local only): the user's own voice
-  or a made one, never a clip of someone else. ElevenLabs
+  or a made one, never a clip of someone else. A voice is made on the page's
+  声音管理 (`/voice`, `coach.clips`): a recording the user loads is cut to a
+  clip, nothing is trained, and the person adding it says whose voice it is.
+  The model can do its work on another Mac of the house
+  (`tools/voice_host.sh user@name.local`, then `HOK_VOICE_URL`): there the
+  program runs under launchd with `--lan --standby`, lets in the home
+  network's addresses only and never a web page, and waits without the model
+  until the button asks. The clips stay here and go with each sentence. That
+  Mac is reached by this Mac's SSH key only: a password for it is never used,
+  typed or kept, whoever offers it. ElevenLabs
   (`ELEVENLABS_API_KEY`) is the paid choice in the same menu and is never
   fallen back to by itself; it is paid by the character, so the same care
   goes for its tests. The browser's own voice is the last resort.

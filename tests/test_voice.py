@@ -120,7 +120,7 @@ def local(about: dict | None = None, status: int = 200):
             return httpx2.Response(200, json={})
         if status != 200:
             return httpx2.Response(status, json={"message": "模型还没准备好"})
-        return httpx2.Response(200, content=b"RIFF-wav-bytes", headers={"content-type": "audio/wav"})
+        return httpx2.Response(200, content=b"RIFF-wav-bytes", headers={"content-type": "audio/wav", "x-again": "1" if b"ran-on" in request.content else "0"})
 
     return V.LocalVoice(httpx2.Client(base_url=V.LOCAL_URL, transport=httpx2.MockTransport(handler)), url=V.LOCAL_URL), sent, there
 
@@ -133,11 +133,12 @@ def test_the_model_on_this_machine_speaks_for_nothing_in_the_voices_of_its_clips
     assert voice.voices() == [{"id": "local:coach", "name": "教练", "zh": True, "by": "local"}, {"id": "local:me", "name": "我自己", "zh": True, "by": "local"}]
     assert voice.state() == {"state": "ready", "note": "", "model": "Qwen3-TTS-12Hz-1.7B-Base", "mine": False}
     audio, took = voice.say("  离开她，\n往上河道靠 ", "local:me")
-    assert audio == b"RIFF-wav-bytes" and took | {"latency_s": 0} == {"chars": 10, "cost_usd": 0.0, "latency_s": 0, "voice": "local:me", "model": "Qwen3-TTS-12Hz-1.7B-Base", "type": "audio/wav"}
+    assert audio == b"RIFF-wav-bytes" and took | {"latency_s": 0} == {"chars": 10, "cost_usd": 0.0, "latency_s": 0, "voice": "local:me", "model": "Qwen3-TTS-12Hz-1.7B-Base", "type": "audio/wav", "again": False}
     assert json.loads(sent[-1].content) == {"text": "离开她， 往上河道靠", "voice": "me"}  # the sentence and the clip's name: nothing else of the game
     voice.say("回城", "v-somebody-elses")
     assert json.loads(sent[-1].content)["voice"] == "coach"  # a voice it does not have: its first one
     assert sum(r.url.path == "/voices" for r in sent) == 1  # asked how it is once, not before every sentence
+    assert voice.say("ran-on", "local:me")[1]["again"] is True  # the service said it twice: the words beside the clip are not the clip's, and the page says so
 
 
 def test_a_model_that_is_off_or_still_loading_says_so_and_the_page_falls_back():
@@ -217,3 +218,52 @@ def test_the_menu_holds_both_and_the_model_on_this_machine_is_the_one_used_when_
     with pytest.raises(V.VoiceError) as e:
         bare.say("回城")
     assert e.value.status == 503 and "启动本地语音" in e.value.message
+
+
+def test_a_model_on_another_computer_of_the_house_is_asked_to_start_and_sent_each_voices_clip(tmp_path, monkeypatch):
+    import base64
+
+    monkeypatch.setattr(V, "VOICES", tmp_path)
+    (tmp_path / "me.wav").write_bytes(b"RIFF-my-clip")
+    (tmp_path / "me.txt").write_text("这是 我的\n原话")
+    (tmp_path / "service.log").write_text("not a clip")
+    waiting = {"ready": False, "loaded": False, "standby": True, "note": "待命", "error": "", "model": "Qwen3-TTS-12Hz-1.7B-Base", "voices": [{"id": "theirs", "name": "theirs"}]}
+    there, sent = {"about": waiting}, []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        if there["about"] is None:
+            raise httpx2.ConnectError("refused")
+        if there.get("gone"):
+            there["gone"] -= 1
+            raise httpx2.ConnectError("refused")
+        if request.url.path == "/voices":
+            return httpx2.Response(200, json=there["about"])
+        if request.url.path == "/start":
+            there["about"] = waiting | {"standby": False, "loaded": True, "ready": True, "note": ""}
+            return httpx2.Response(200, json={})
+        if request.url.path == "/stop":
+            there["about"], there["gone"] = waiting, 2  # it ends, and what keeps it there starts it again: twice nothing answers
+            return httpx2.Response(200, json={})
+        return httpx2.Response(200, content=b"RIFF-wav-bytes", headers={"content-type": "audio/wav"})
+
+    url = "http://mini.local:8793"
+    voice = V.LocalVoice(httpx2.Client(base_url=url, transport=httpx2.MockTransport(handler)), url=url)
+    assert voice.state() == {"state": "off", "note": "在 mini.local 上待命", "model": "Qwen3-TTS-12Hz-1.7B-Base", "mine": False, "where": "mini.local"}
+    assert voice.voices() == []  # the model is not in memory: nothing can be said yet
+    assert voice.start() == {"state": "ready", "note": "", "model": "Qwen3-TTS-12Hz-1.7B-Base", "mine": False, "where": "mini.local"}
+    assert sent[-2].url.path == "/start" and voice.proc is None  # asked, not run: its program is that computer's to keep
+    assert [v["id"] for v in voice.voices()] == ["local:me", "local:theirs"]  # this machine's own voices first, then what that computer holds
+    voice.say("回城", "local:me")
+    assert json.loads(sent[-1].content) == {"text": "回城", "voice": "me", "clip": base64.b64encode(b"RIFF-my-clip").decode(), "kind": ".wav", "words": "这是 我的 原话"}  # the clip goes with the sentence: the voices stay here
+    voice.say("回城", "local:theirs")
+    assert json.loads(sent[-1].content) == {"text": "回城", "voice": "theirs"}  # a voice of its own: by name
+    monkeypatch.setattr(V.time, "sleep", lambda s: None)
+    asked = len(sent)
+    assert voice.stop() == {"state": "off", "note": "在 mini.local 上待命", "model": "Qwen3-TTS-12Hz-1.7B-Base", "mine": False, "where": "mini.local"}  # said once it waits again, not in the moment it was gone
+    assert [r.url.path for r in sent[asked:]] == ["/stop", "/voices", "/voices", "/voices"] and there["gone"] == 0
+    there["about"], voice.asked = None, -1e9
+    assert voice.state() == {"state": "off", "note": "mini.local 没有回应", "model": None, "mine": False, "where": "mini.local"}
+    with pytest.raises(V.VoiceError) as e:
+        voice.start()  # it cannot be run from here
+    assert e.value.error == "not_here" and "mini.local" in e.value.message

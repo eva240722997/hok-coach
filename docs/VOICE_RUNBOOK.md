@@ -47,7 +47,8 @@ someone else"), and so does `README.md`.
 | The voice program | `tools/qwen_voice.py`: its own dependencies (`mlx-audio==0.6.10`), run by `uv run hok voice` or the page's 本地语音 button. Listens on `127.0.0.1:8793` only. |
 | The voices | `data/voice/<name>.wav` with `data/voice/<name>.txt` (the clip's words). `.mp3 .m4a .flac` are read too. The folder is looked at on every request: a new pair is a voice at once, no restart. |
 | The model | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16`, 4.5 GB, already in `~/.cache/huggingface/hub/`. |
-| The coach's page | `http://localhost:8791` (Home Toolbox card `hok-coach`): 语音 on/off, 声音 chooses the voice. |
+| The coach's page | `http://localhost:8791` (Home Toolbox card `hok-coach`): 语音 on/off, 声音 chooses the voice. 声音管理 (`/voice`) makes a voice from a recording the user loads. |
+| On another Mac | Section 9. With `HOK_VOICE_URL` set on the coach, the model runs there; the voices are still the clips in `data/voice/` here. |
 | The voice there now | `临时-Mac婷婷`: a stand-in made with macOS `say`. Keep it until the user has chosen its replacement; removing it is the user's call. |
 
 ## 2. Path A: the user's own voice
@@ -213,3 +214,34 @@ recording that goes in.
 - What was tried: the sentences, the timings from the headers.
 - What was not: how it sounds. Only they can say.
 - What was downloaded or removed, and whether the model was left running.
+
+## 9. The model on another Mac of the house
+
+For when this Mac's memory and GPU are wanted for the readers. Nothing about the
+voices changes: they stay in `data/voice/` here, and each sentence goes with its clip.
+
+1. The other Mac: Apple Silicon, Remote Login on (System Settings, General, Sharing),
+   and a user logged in at it. That user allows this Mac's key, typing their own
+   password in their own terminal: `ssh-copy-id user@name.local`. **Never take, type
+   or keep that password yourself**, also when it is offered in chat: say so and ask
+   for the key. Nothing below needs sudo.
+2. `tools/voice_host.sh user@name.local` from this project. It copies the program,
+   uv and the model (4.2 GB, from this Mac's Hugging Face cache, a few minutes over
+   Wi-Fi) into `~/hok-voice` there, lets that Mac fetch Python 3.12 and the program's
+   packages from PyPI (about 1 GB, the only download), installs the LaunchAgent
+   `com.hok-coach.voice` and prints the service's answer. Run again after a change to
+   `tools/qwen_voice.py`. `VOICE_CLIP=<name>` also copies one clip, so that the model
+   is tried once as it loads: the stand-in, or the user's own voice.
+3. Start the coach with `HOK_VOICE_URL=http://name.local:8793` (on the Home Toolbox
+   card: in its start command, then restart that card, not the hub). The button reads
+   `name 语音：没开 · 启动`; `uv run hok voice status | start | stop` do the same from
+   a terminal.
+4. Try it as in section 4, with the same URL in `HOK_VOICE_URL`. Expect the speed of
+   that Mac: an M4 mini makes speech about as fast as it is said.
+
+| | |
+|---|---|
+| It does not answer | That user must be logged in at the Mac (a LaunchAgent runs in their session; after a restart it waits for the login). `ssh user@name.local tail hok-voice/service.log`. |
+| Back to this Mac's own model | Take `HOK_VOICE_URL` out and restart the coach. |
+| Take it off the other Mac | `tools/voice_host.sh user@name.local remove` (the model too; uv's cache of Python and packages stays). |
+| Who can use it | Any device on the home network can make it speak or stop. No web page can, and no address outside the home network is answered. |

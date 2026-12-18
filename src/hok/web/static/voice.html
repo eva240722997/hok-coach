@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>HoK 教练 · 声音</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0d1016; --panel: #141922; --panel2: #19202b; --line: #242d3a; --text: #dbe2ec; --dim: #8592a5;
+    --accent: #5aa9ff; --ok: #45c486; --bad: #f0625d; --soon: #ffb347;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+  main { max-width: 780px; margin: 0 auto; padding: 22px 16px 60px; }
+  h1 { font-size: 19px; margin: 0; display: flex; align-items: baseline; gap: 12px; }
+  h1 a { font-size: 13px; font-weight: 400; color: var(--accent); text-decoration: none; }
+  h2 { font-size: 13px; color: var(--dim); font-weight: 600; margin: 26px 2px 8px; }
+  p.lead { color: var(--dim); margin: 8px 2px 0; font-size: 13px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-top: 12px; }
+  label.field { display: block; margin-top: 12px; font-size: 12.5px; color: var(--dim); }
+  label.field:first-child { margin-top: 0; }
+  label.field small { font-size: 12px; }
+  input[type=text], input[type=number], textarea { width: 100%; margin-top: 4px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; }
+  input[type=number] { width: 90px; }
+  input[type=file] { margin-top: 6px; color: var(--text); font: inherit; max-width: 100%; }
+  textarea { min-height: 54px; resize: vertical; }
+  input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  audio { width: 100%; height: 34px; margin-top: 8px; }
+  .range { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 4px; color: var(--text); }
+  label.tick { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; cursor: pointer; }
+  label.tick input { margin-top: 3px; accent-color: var(--accent); }
+  label.tick small { display: block; color: var(--dim); font-size: 12px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 14px; }
+  button { font: inherit; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+  button.go { background: var(--accent); color: #08101c; border: 0; font-weight: 600; padding: 8px 20px; }
+  button.plain { background: var(--panel2); color: var(--text); border: 1px solid var(--line); padding: 4px 11px; font-size: 12.5px; }
+  button.plain.on { border-color: var(--ok); color: var(--ok); }
+  button.plain.sure { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .say { color: var(--bad); font-size: 13px; white-space: pre-wrap; }
+  .say:empty { display: none; }
+  ol.steps { list-style: none; margin: 12px 0 0; padding: 0; font-size: 13px; }
+  ol.steps li { padding: 3px 0 3px 22px; position: relative; color: var(--dim); }
+  ol.steps li::before { content: "○"; position: absolute; left: 2px; }
+  ol.steps li.doing { color: var(--soon); }
+  ol.steps li.doing::before { content: "◐"; }
+  ol.steps li.done { color: var(--text); }
+  ol.steps li.done::before { content: "●"; color: var(--ok); }
+  ol.steps li.failed { color: var(--bad); }
+  ol.steps li.failed::before { content: "✕"; }
+  ol.steps li small { color: var(--dim); margin-left: 6px; }
+  .voice { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-top: 8px; }
+  .voice .top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .voice .name { font-weight: 600; font-size: 15px; }
+  .voice .meta { color: var(--dim); font-size: 12px; }
+  .voice .acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+  .voice .warn { color: var(--soon); font-size: 12px; margin-top: 6px; }
+  .empty { color: var(--dim); padding: 6px 2px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>教练的声音 <a href="/">← 回到教练</a></h1>
+  <p class="lead">这个模型不用训练：它每说一句话，都照着一段 3 到 15 秒的录音来说。这里把你的录音裁成这样一段、调好音量、存到教练读的地方，几秒钟就完成。</p>
+
+  <div id="away" class="card" hidden>声音只能在运行教练的这台电脑上管理：在那台电脑上打开这个页面。</div>
+
+  <div id="make" class="card">
+    <label class="field">声音的名字 <small>教练页面「声音」菜单里显示的就是它</small>
+      <input type="text" id="name" maxlength="40" placeholder="比如：我的声音" autocomplete="off">
+    </label>
+    <label class="field">录音文件 <small>wav、m4a、mp3 都行。安静的房间，15 到 30 秒，用你希望教练说话的语气</small><br>
+      <input type="file" id="file" accept="audio/*,.wav,.m4a,.mp3,.flac">
+    </label>
+    <audio id="heard" controls hidden></audio>
+    <label class="field">只用其中一段 <small>不填就自动找：从第一句话开始、在停顿处结束的一段</small>
+      <span class="range">从第 <input type="number" id="start" min="0" step="0.1" placeholder="自动"> 秒到第 <input type="number" id="end" min="0" step="0.1" placeholder="自动"> 秒</span>
+    </label>
+    <label class="field">这段录音里说的原话 <small>录音里的每一个字都写上（开头的“嗯”也算），声音会更像；写不全不如不写，留空也能用。可以只念这一句：打野在下半区露头了，中路可以压线，注意河道视野，三十秒后小龙刷新。</small>
+      <textarea id="words" placeholder="录音里说了什么，就写什么"></textarea>
+    </label>
+    <label class="tick"><input type="checkbox" id="mine">
+      <span>这是我自己的声音，或者声音的主人同意我这样用
+        <small>别人的声音不行：配音演员、主播、解说，从视频或直播里截下来的都算。</small></span>
+    </label>
+    <div class="row">
+      <button class="go" id="go" disabled>开始训练</button>
+      <span class="say" id="say"></span>
+    </div>
+    <ol class="steps" id="steps" hidden>
+      <li id="s1">上传录音</li>
+      <li id="s2">找出说话的那一段，裁剪、调好音量、保存</li>
+      <li id="s3">启动这台电脑上的语音模型</li>
+      <li id="s4">用新声音试说一句</li>
+    </ol>
+  </div>
+
+  <h2>已有的声音</h2>
+  <div id="voices"><div class="empty">还没有。</div></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const TRY = "对面打野在上路露头了，你去反蓝，十秒后回中路清线。";
+const st = { voices: [], fresh: null, sounds: {}, again: {} };
+const AGAIN = "这一句第一遍说个不停，已经自动不看原话重说了一遍：下面的原话和参考录音对不上。把录音里的每个字都写上，或者清空原话。";
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const json = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+const chosen = () => localStorage.getItem("hok.voice") || "";
+
+function ready() { $("go").disabled = !($("name").value.trim() && $("file").files.length && $("mine").checked) || st.busy; }
+
+function step(n, state, note) {
+  const li = $("s" + n);
+  li.className = state || "";
+  let s = li.querySelector("small");
+  if (!s) { s = el("small"); li.append(s); }
+  s.textContent = note || "";
+}
+
+async function model() {  // the voice model, started if it is off; resolves when it can speak
+  for (let i = 0; i < 900; i++) {
+    const v = await (await fetch("/api/voice")).json(), s = v.local.state;
+    if (s === "ready") return;
+    if (s === "failed") throw new Error(v.local.note || "语音模型没启动起来");
+    if (s === "off" && i === 0) { const r = await fetch("/api/voice/start", { method: "POST" }); if (!r.ok) throw new Error((await r.json()).message || "语音模型没启动起来"); }
+    else if (s === "off" && i > 5) throw new Error("语音模型没启动起来");
+    step(3, "doing", v.local.note || (s === "starting" ? "启动中…" : "加载模型…"));
+    await sleep(1000);
+  }
+  throw new Error("语音模型加载太久了：看一眼教练页面上的「本地语音」按钮");
+}
+
+async function speak(name, text) {  // a sentence in a voice, as something an <audio> can play
+  const r = await json("/api/voice/say", { text, voice: "local:" + name });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || "这句没说出来");
+  return { url: URL.createObjectURL(await r.blob()), seconds: r.headers.get("X-Voice-Seconds"), again: r.headers.get("X-Voice-Again") === "1" };
+}
+
+async function train() {
+  const name = $("name").value.trim(), file = $("file").files[0];
+  st.busy = true; ready(); $("say").textContent = ""; $("steps").hidden = false;
+  for (const n of [1, 2, 3, 4]) step(n, "");
+  let at = 1;
+  try {
+    step(1, "doing", (file.size / 1048576).toFixed(1) + " MB");
+    const q = new URLSearchParams({ name, mine: "1", words: $("words").value.trim(), source: file.name });
+    if ($("start").value !== "") q.set("start", $("start").value);
+    if ($("end").value !== "") q.set("end", $("end").value);
+    const r = await fetch("/api/voices?" + q, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    const made = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(made.message || made.detail || "没存成");
+    step(1, "done"); at = 2;
+    step(2, "done", `用了第 ${made.from_s} 到 ${made.to_s} 秒，共 ${made.seconds} 秒` + (made.whole ? "" : `（录音全长 ${made.recording_s} 秒）`));
+    st.fresh = made.name; await load();
+    at = 3; step(3, "doing"); await model(); step(3, "done");
+    at = 4; step(4, "doing");
+    const said = await speak(made.name, TRY);
+    st.sounds[made.name] = said.url; st.again[made.name] = said.again; step(4, "done", said.seconds ? said.seconds + " 秒生成" : "");
+    $("name").value = ""; $("file").value = ""; $("words").value = ""; $("start").value = ""; $("end").value = ""; $("mine").checked = false; $("heard").hidden = true;
+    show();
+  } catch (e) {
+    step(at, "failed"); $("say").textContent = e.message;
+  }
+  st.busy = false; ready();
+}
+
+function row(v) {
+  const box = el("div", "voice"), top = el("div", "top"), acts = el("div", "acts");
+  const mine = chosen() === "local:" + v.name;
+  top.append(el("span", "name", v.name), el("span", "meta", [v.seconds ? v.seconds + " 秒" : "", v.source ? "来自 " + v.source : "", v.added ? v.added.replace("T", " ").slice(0, 16) : ""].filter(Boolean).join(" · ")));
+  const use = el("button", "plain" + (mine ? " on" : ""), mine ? "教练正在用" : "设为教练的声音");
+  use.onclick = () => { localStorage.setItem("hok.voice", "local:" + v.name); show(); };
+  const hear = el("button", "plain", "试说一句");
+  hear.onclick = async () => {
+    hear.disabled = true; hear.textContent = "准备中…";
+    try { await model(); const said = await speak(v.name, TRY); st.sounds[v.name] = said.url; st.again[v.name] = said.again; show(); const a = document.querySelector(`audio[data-said="${CSS.escape(v.name)}"]`); if (a) a.play().catch(() => {}); }
+    catch (e) { hear.textContent = e.message.slice(0, 30); await sleep(2500); show(); }
+  };
+  const gone = el("button", "plain", "删除");
+  gone.onclick = async () => {
+    if (!gone.classList.contains("sure")) { gone.classList.add("sure"); gone.textContent = "确定删除？"; setTimeout(() => { gone.classList.remove("sure"); gone.textContent = "删除"; }, 4000); return; }
+    await json(`/api/voices/${encodeURIComponent(v.name)}/remove`);
+    if (mine) localStorage.removeItem("hok.voice");
+    delete st.sounds[v.name]; delete st.again[v.name]; await load();
+  };
+  acts.append(use, hear, gone); top.append(acts); box.append(top);
+  const clip = el("audio"); clip.controls = true; clip.preload = "none"; clip.src = `/api/voices/${encodeURIComponent(v.name)}/clip`; clip.title = "参考录音：模型照着它说话";
+  const meta = el("div", "meta", "参考录音"); box.append(meta, clip);
+  const words = el("textarea"); words.value = v.words; words.placeholder = "这段参考录音里说的原话（听一遍上面的录音，一字不差地写下来，声音会更像）";
+  const keep = el("button", "plain", "保存原话"); keep.style.marginTop = "6px";
+  keep.onclick = async () => { keep.disabled = true; const r = await json(`/api/voices/${encodeURIComponent(v.name)}/words`, { words: words.value }); keep.textContent = r.ok ? "存好了" : "没存成"; await sleep(1200); await load(); };
+  box.append(words, keep);
+  if (!v.words) box.append(el("div", "warn", "还没有原话：能用，但把录音里的每个字都填上会更像。"));
+  if (st.again[v.name]) box.append(el("div", "warn", AGAIN));
+  if (st.sounds[v.name]) { const said = el("audio"); said.controls = true; said.src = st.sounds[v.name]; said.dataset.said = v.name; box.append(el("div", "meta", "试说：" + TRY), said); }
+  return box;
+}
+
+function show() {
+  $("voices").replaceChildren(...(st.voices.length ? st.voices.map(row) : [el("div", "empty", "还没有。")]));
+}
+
+async function load() {
+  const r = await fetch("/api/voices");
+  if (r.status === 403) { $("away").hidden = false; $("make").hidden = true; $("voices").replaceChildren(el("div", "empty", "在那台电脑上才能看到。")); return; }
+  st.voices = (await r.json()).voices;
+  if (st.fresh) st.voices.sort((a, b) => (b.name === st.fresh) - (a.name === st.fresh));
+  show();
+}
+
+$("file").onchange = () => {
+  const f = $("file").files[0], a = $("heard");
+  if (a.src) URL.revokeObjectURL(a.src);
+  a.hidden = !f; if (f) a.src = URL.createObjectURL(f);
+  if (f && !$("name").value.trim()) $("name").value = f.name.replace(/\.[^.]+$/, "").slice(0, 40);
+  ready();
+};
+for (const id of ["name", "mine"]) $(id).oninput = ready;
+$("go").onclick = train;
+load();
+</script>
+</body>
+</html>

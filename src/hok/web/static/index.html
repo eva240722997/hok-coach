@@ -15,6 +15,7 @@
   body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; min-width: 0; }
   #voice { max-width: 190px; }
+  header a.more { color: var(--dim); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
   button.small { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
   button.small.on { border-color: var(--ally); color: var(--ally); }
   button.small.busy { border-color: var(--soon); color: var(--soon); }
@@ -136,6 +137,7 @@
   <label title="大字那一句读完，接着把下面小字的解释也读出来"><input type="checkbox" id="speakRead"> 读解释</label>
   <label title="用哪个声音读。本机的语音模型和浏览器语音不花钱，ElevenLabs 按字数收费">声音 <select id="voice"><option value="browser">浏览器语音</option></select></label>
   <button id="voiceGo" class="small" title="这台电脑上的语音模型（Qwen3-TTS）：点一下启动，再点一下停止并把内存让出来">本地语音：没开</button>
+  <a href="/voice" class="more" title="添加、试听、删除教练的声音（只能在运行教练的这台电脑上）">声音管理</a>
   <span class="spacer"></span>
   <span id="cost" class="chip" title="按列表价估算，不是账单">花费 $0.000</span>
   <label title="教练用哪个模型。换了模型，教练对这一局说过的话还记着">模型 <select id="model"></select></label>
@@ -273,10 +275,10 @@ function showVoices() {
   const has = id => !!id && [...$("voice").options].some(o => o.value === id);
   $("voice").value = st.voiceWant && has(st.voiceWant) ? st.voiceWant : has(was) && was !== "browser" ? was : has(kept) ? kept : ghost ? ghost : has(v.voice) ? v.voice : "browser";
   if (st.voiceWant && has(st.voiceWant)) { localStorage.setItem("hok.voice", st.voiceWant); st.voiceWant = null; }
-  const b = $("voiceGo"), s = local.state || "off";
-  b.textContent = "本地语音：" + LOCAL_SAYS[s] + (s === "ready" ? " · 停止" : s === "off" || s === "failed" ? " · 启动" : " · 取消");
+  const b = $("voiceGo"), s = local.state || "off", at = (local.where || "").replace(/\.local$/, "");  // at: the other computer of the house the model runs on, when it is not this one
+  b.textContent = (at ? at + " 语音：" : "本地语音：") + LOCAL_SAYS[s] + (s === "ready" ? " · 停止" : s === "off" || s === "failed" ? " · 启动" : " · 取消");
   b.className = "small" + (s === "ready" ? " on" : s === "failed" ? " bad" : s === "off" ? "" : " busy");
-  b.title = (local.note ? local.note + "。" : "") + (s === "ready" ? "点一下停止，把内存让出来" : s === "off" || s === "failed" ? "点一下启动这台电脑上的语音模型（Qwen3-TTS）。第一次要下载模型，会久一些" : "模型还在准备，点一下取消");
+  b.title = (local.note ? local.note + "。" : "") + (s === "ready" ? "点一下停止，把内存让出来" : s === "off" || s === "failed" ? (at ? "点一下让 " + local.where + " 上的语音模型（Qwen3-TTS）载入内存" : "点一下启动这台电脑上的语音模型（Qwen3-TTS）。第一次要下载模型，会久一些") : "模型还在准备，点一下取消");
 }
 async function voices() {
   try { st.voice = await (await fetch("/api/voice")).json(); } catch (e) { st.voice = { ready: false, voices: [], local: { state: "off" } }; }
