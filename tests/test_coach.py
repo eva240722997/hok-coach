@@ -96,7 +96,8 @@ def test_the_coach_is_told_every_second_since_it_last_asked_never_after(guide):
     assert taught.endswith("这一次要写阶段讲解：「对线期前半（0:30 到 2:00）」。在 brief 里写这个阶段澜（打野）怎么打，最多 6 条，按规则里“阶段讲解”一节；提醒照常决定。")
     named = A.Game("pov_00000000", "jungle", "澜", ["瑶"], ["李信"], [{"t": 20.0, "g": 0.0, "m": "1", "s": brief(0, 0.5) | {"lane_names": {"top": "发育路", "bot": "对抗路"}, "river": {"小龙": {"pit": "river_top", "state": "away"}}}}])
     head = A.turn(named, 0, [])
-    assert "这一局上路是发育路，下路是对抗路，小龙在上河道。" in head and "lane_names" not in head  # the same all game: said once, not on every row
+    assert "这一局 top 那条边路是发育路，bot 那条是对抗路。" in head and "river_top 叫“发育路河道”，river_bot 叫“对抗路河道”" in head and head.count("；小龙在发育路河道。") == 1  # the two sides of the map by their lanes, never as upper and lower
+    assert "lane_names" not in head and "上河道" not in head.split("每一秒的战局")[0]  # the same all game: said once, not on every row
     since = lambda t: [json.loads(x)["game_time"] for x in A.turn(g, i, [], t).splitlines() if x.startswith("{")]  # noqa: E731
     assert since(77.4) == ["0:58", "0:59", "1:00"] and since(80.0) == ["1:00"] and since(95.0) == ["1:00"]  # what came after the last question; never nothing, never the future
     assert len(since(0.0)) == A.SPAN_MAX_S  # and no more than a minute of it
@@ -338,3 +339,17 @@ def test_the_rules_start_from_where_the_player_stands_speak_of_the_wave_seldom_a
     assert A.RULES.index("# 从他现在的位置出发") < A.RULES.index("# 对面中路和打野在哪（报点）") < A.RULES.index("# 战局 JSON 怎么读")
     assert "总是说兵线在哪，太频繁了" in A.RULES and "团战时提醒我们站位，但要根据敌我英雄位置状态来说" in A.RULES  # the player's own words, quoted
     assert "页面会自己读出来" in A.RULES and "role_by: usual" in A.RULES and "fight" in A.NOW_ONLY
+
+
+def test_the_sides_of_the_map_are_named_by_their_lanes_whatever_the_model_wrote(guide):
+    names = {"top": "发育路", "bot": "对抗路"}
+    assert A.lane_words("赵云上河道露头，清完下路兵去上野", names) == "赵云发育路河道露头，清完对抗路兵去发育路野区"
+    assert A.lane_words("敌方下半区没人，马上路过中路去下河道", names) == "敌方对抗路一侧没人，马上路过中路去对抗路河道"  # 马上 is not the top lane
+    assert A.lane_words("去上河道", {"top": "对抗路", "bot": "发育路"}) == "去对抗路河道" and A.lane_words("去上河道", None) == "去上河道"  # the other way round in another game; unknown, and it is left alone
+    for word in ("上河道", "下河道", "上野"):
+        assert f"“{word}”" in A.RULES and all(word not in x for x in A.RULES.split("“") if "露头" in x or "去" in x[:6])  # named as words not to use, and in no example
+    state = brief(60, 0.56) | {"lane_names": names}
+    g = A.Game("pov_00000000", "jungle", "澜", ["瑶"], ["李信"], [{"t": 80.0, "g": 60.0, "m": "1", "s": state}])
+    client, _ = fake({"read": "李信在下半区", "speak": True, "fact": "李信上河道露头", "call": "清完下路兵去上河道", "urgency": "soon", "cards": []})
+    out = A.Coach(client, model="claude-opus-5-5").tick(g, 80.0, [])
+    assert (out["fact"], out["call"], out["read"]) == ("李信发育路河道露头", "清完对抗路兵去发育路河道", "李信在对抗路一侧")

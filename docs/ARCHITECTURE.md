@@ -1017,6 +1017,19 @@ Five points from the player after a game with the voice on (2026-12-17):
    choices of what is worth hearing, set by running the games through the
    page's code; the player has not yet heard them in a game.
 
+6. "别说上河道下河道 说对抗路发育路" (after hearing the first 报点). `top` and
+   `bot` are the JSON's words only. The page's `placeName` names the river
+   and the two halves of each side by lane (发育路河道, 敌方对抗路一侧), the
+   rules and their examples do the same, the game's line of each question
+   gives the two names and what each JSON place is called with them, and
+   `agent.lane_words` rewrites 上河道, 下路, 上半区, 上野 and their like in
+   whatever the model wrote: `deepseek-flash` had kept writing them beside
+   rules that already asked for the lanes' names. Which lane is which is
+   read off the river monsters in the first five seconds of a game; before
+   that the page says 河道 and the model's words are left alone. Checked on
+   the page's code over two games (no upper or lower word in 127 报点) and on
+   seven questions of a stretch not looked at before (none left, $0.02).
+
 Judged in 极速刷钱 with `deepseek-flash` (about $0.12 in all). The first two
 stretches were read while the rules were written and are spent; the last two
 rows are other games, scored once, with the old rules run on the same seconds

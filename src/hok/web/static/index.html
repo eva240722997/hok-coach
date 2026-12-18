@@ -678,18 +678,18 @@ function showGold(x) {  // where the player's income stands against the mode's t
     + `<div class="gold-bar"><i style="width:${Math.max(0, Math.min(100, 100 * (me.gold_per_min || 0) / target))}%"></i></div>`;
 }
 
-function placeName(zone, lanes) {  // a zone of the state in the words a player uses
+function placeName(zone, lanes) {  // a zone of the state in the words a player uses: the two sides of the map by their lanes, never as upper and lower (the player: "别说上河道下河道 说对抗路发育路")
   if (!zone) return "位置不明";
-  const side = {ally: "我方", own: "我方", enemy: "敌方"}, lane = {mid: "中路", top: (lanes && lanes.top) || "上路", bot: (lanes && lanes.bot) || "下路"};
-  const tier = {1: "一塔", 2: "二塔", 3: "高地塔"}, half = {top: "上半区", bot: "下半区"}, river = {top: "上河道", bot: "下河道"};
+  const side = {ally: "我方", own: "我方", enemy: "敌方"}, known = lanes && lanes.top && lanes.bot, lane = {mid: "中路", top: known ? lanes.top : "边路", bot: known ? lanes.bot : "边路"};  // which side lane is which is read off the river in the first seconds; until then it is only a side lane
+  const tier = {1: "一塔", 2: "二塔", 3: "高地塔"};
   let m;
   if ((m = zone.match(/^(mid|top|bot)_lane$/))) return lane[m[1]];
   if ((m = zone.match(/^near_(ally|enemy)_(mid|top|bot)_(\d)$/))) return side[m[1]] + lane[m[2]] + (tier[m[3]] || "塔");
   if ((m = zone.match(/^near_(ally|enemy)_base$/)) || (m = zone.match(/^(own|enemy)_base$/))) return side[m[1]] + "基地";
   if ((m = zone.match(/^near_(ally|enemy)_(red|blue)_buff$/))) return side[m[1]] + (m[2] === "red" ? "红" : "蓝") + " buff 旁";
   if ((m = zone.match(/^near_(ally|enemy)_camp_\d+$/))) return side[m[1]] + "小野旁";
-  if ((m = zone.match(/^(?:near_)?river_(top|bot)$/))) return river[m[1]];
-  if ((m = zone.match(/^(own|enemy)_side_(top|bot)$/))) return side[m[1]] + half[m[2]];
+  if ((m = zone.match(/^(?:near_)?river_(top|bot)$/))) return known ? lane[m[1]] + "河道" : "河道";
+  if ((m = zone.match(/^(own|enemy)_side_(top|bot)$/))) return side[m[1]] + (known ? lane[m[2]] + "一侧" : "半场");
   return zone;
 }
 

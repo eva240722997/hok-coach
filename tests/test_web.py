@@ -181,6 +181,7 @@ def test_the_page_gets_a_call_as_sound_and_reads_only_the_main_line_unless_asked
     assert "brief" not in voice  # a stage's briefing is never read out
     assert "if (speech.busy && !speech.tail && !urgent)" in voice  # the main line of a call is said to its end: what comes meanwhile waits, and only the enemy coming near cuts in
     assert "say([sp.text], { urgent: sp.now, spot: true })" in page
+    assert 'lane[m[1]] + "河道"' in page and 'river = {top: "上河道"' not in page  # a place is named by its lane, never as upper and lower
     assert 'id="speakSpot" checked' in page and "function spotLine(x)" in page  # where the enemy's jungler and mid laner are is said by the page itself, and can be switched off
 
 

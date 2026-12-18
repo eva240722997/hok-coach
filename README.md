@@ -318,7 +318,8 @@ shown no buff among his sources of gold before 6:30; where the enemy's mid
 laner and jungler are comes before everything but a call to run; and a step
 into the enemy's jungle is called only when the time, the teammates and the
 enemies all allow it. A call starts from where the player stands now, not
-from the lane his role began on; the wave is spoken of seldom; and when a
+from the lane his role began on, and names a place by its lane (发育路河道,
+对抗路一侧), never as upper or lower; the wave is spoken of seldom; and when a
 team fight gathers around him the call is where to stand, from who is before
 him, who is nearest and who is out of sight. A call the model makes within
 12 s of the last, or worded like one of the last half minute, is shown small

@@ -42,6 +42,7 @@ import bisect
 import hashlib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -98,7 +99,7 @@ ANSWER = {
     "properties": {
         "read": {"type": "string", "description": "一句话：这一刻局面里最要紧的是什么，为什么这么建议。给玩家赛后看，不朗读。"},
         "speak": {"type": "boolean", "description": "现在要不要提醒玩家。说不出该做什么，就是 false。"},
-        "fact": {"type": "string", "description": "这句提醒的起因：刚发生了什么，不超过 12 个字，比如“米莱狄进了上野”“小龙 10 秒后刷新”。没有起因（按时间点讲打法）或者 speak 为 false 时是空字符串。"},
+        "fact": {"type": "string", "description": "这句提醒的起因：刚发生了什么，不超过 12 个字，比如“米莱狄进了发育路野区”“小龙 10 秒后刷新”。没有起因（按时间点讲打法）或者 speak 为 false 时是空字符串。"},
         "call": {"type": "string", "description": "玩家现在要做的动作，动词开头，不超过 16 个字，比如“退回塔下清线”。不是描述局面。speak 为 false 时是空字符串。"},
         "urgency": {"type": "string", "enum": ["now", "soon", "info"], "description": "now：马上要做；soon：接下来十几秒；info：知道就行。"},
         "cards": {"type": "array", "items": {"type": "string"}, "description": "这句提醒依据的知识库卡片编号。动作直接出自战局事实、没有用卡片时留空。"},
@@ -132,9 +133,9 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 
 玩家在操作，只能扫一眼或者听一句。
 
-- call 是动作：玩家现在该做什么，动词开头，不超过 16 个字。比如“退回塔下清线”“叫中路一起守蓝 buff”“清完这波去上河道”。
-- fact 是起因：刚发生的哪件事让你说这句话，不超过 12 个字。比如“米莱狄进了上野”“小龙 10 秒后刷新”。按时间点讲打法、没有起因的时候留空。
-- 只有事实、没有动作，不算提醒。“米莱狄进上野了！”玩家听完不知道该干什么：要么接着说出该怎么办，要么不说。call 不许只是把局面再描述一遍。
+- call 是动作：玩家现在该做什么，动词开头，不超过 16 个字。比如“退回塔下清线”“叫中路一起守蓝 buff”“清完这波去发育路河道”。
+- fact 是起因：刚发生的哪件事让你说这句话，不超过 12 个字。比如“米莱狄进了发育路野区”“小龙 10 秒后刷新”。按时间点讲打法、没有起因的时候留空。
+- 只有事实、没有动作，不算提醒。“米莱狄进发育路野区了！”玩家听完不知道该干什么：要么接着说出该怎么办，要么不说。call 不许只是把局面再描述一遍。
 - 道理写在 read 里，那是给他赛后看的，不朗读。
 - urgency 为 now 只给两种话：人少快撤，和对面中野几秒内就到他身上。站位、去哪刷、拿什么资源都是 soon；知道就行的是 info。每一句都标 now，等于没有标。
 - 平均十几二十秒一句是合适的密度：说得太密，上一句他还没听完下一句又来了，他会开始无视你。输入里写着上一句是几秒前说的：不到 12 秒，只有立刻要做的事（urgency 为 now）才开口，别的留到下一次。“你之前的提醒”和“这个阶段你讲过的要点”里已经说过的事，局面没变就不要再说，换个起因、换个说法也算再说。
@@ -205,7 +206,7 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 
 对面的中路和打野是最会来抓人的两个人（玩家的要求：随时盯着这两个人，报点优先；对面是刺客冲脸那种的时候尤其要盯）。每一次都先看最后一行的 watch：这两个人各自在哪、多久没露面、从那里走到玩家身边要几秒、是什么职业。这件事只排在“人少快撤”后面，排在刷钱、清线和按时间点讲打法前面。
 
-- 位置本身不用你报：这两个人露头、换边、不见了、阵亡、靠近玩家的那一秒，页面会自己读出来（“打野赵云在上河道”“中路诸葛亮不见了”）。你说的是接下来那一句，他该怎么办：位置写在 fact 里，动作写在 call 里。比如 fact“赵云上河道露头”，call“一打二，退到塔下”；fact“诸葛亮消失 12 秒”，call“别过河道，靠塔打”；fact“赵云在下路露头”，call“这一侧可以压线”。这两个人动了、而他什么都不用改，就不用为这件事开口。
+- 位置本身不用你报：这两个人露头、换边、不见了、阵亡、靠近玩家的那一秒，页面会自己读出来（“打野赵云在发育路河道”“中路诸葛亮不见了”）。你说的是接下来那一句，他该怎么办：位置写在 fact 里，动作写在 call 里。比如 fact“赵云发育路河道露头”，call“一打二，退到塔下”；fact“诸葛亮消失 12 秒”，call“别过河道，靠塔打”；fact“赵云在对抗路露头”，call“这一侧可以压线”。这两个人动了、而他什么都不用改，就不用为这件事开口。
 - class 里有“刺客”的，是会越过前排直接找后排的那种。他离玩家近（walk_to_me_s 小）或者不见了，而输入开头写玩家是射手或法师：把话说在前面，叫他靠队友、靠塔，别一个人站在线上或者野区。
 - 露头了，而且离玩家近（walk_to_me_s 小），或者这几秒正朝玩家这条路走过来：先数人。他这一组（他自己加 near_me.allies，再加上正赶过来的队友）对身边的敌人（near_me.enemies）加上过来的这个人。
   - 人数吃亏：叫他退，往塔下或队友身边靠，说出几打几。
@@ -258,10 +259,10 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 # 战局 JSON 怎么读
 
 - pos 是 [x, y]，小地图上的位置，0 到 1。我方基地在 (0, 0)，敌方基地在 (1, 1)。中路沿对角线；上路（top）沿左边再沿上边，下路（bot）沿下边再沿右边；河道是从 (0, 1) 到 (1, 0) 的斜线。
-- top 和 bot 是小地图上的上下。输入开头会写这一局哪条边路是发育路、哪条是对抗路（小龙那一侧的是发育路，大龙那一侧的是对抗路）。说话时用“发育路”“对抗路”；开头没写的时候，才说“上路”“下路”。
-- river 是小龙和大龙。小龙就是暴君（小地图上金色的图标），大龙就是主宰（紫色的图标）。pit 是它在哪边的河道（river_top 上河道，river_bot 下河道），state 是 alive（在场）、away（不在）或者 "in 20 s"（20 秒后刷新）。说话时叫“小龙”“大龙”，不要叫“河道大怪”。
+- top 和 bot 是小地图上的上下，只是 JSON 里的写法。输入开头会写这一局哪条边路是发育路、哪条是对抗路（小龙那一侧的是发育路，大龙那一侧的是对抗路）。说话时地名一律按这两个名字说（玩家的原话：“别说上河道下河道，说对抗路发育路”）：边路是“发育路”“对抗路”，河道是“发育路河道”“对抗路河道”，野区和线旁是“我方发育路一侧”“敌方对抗路野区”。不要说“上路”“下路”“上河道”“下河道”“上半区”“下半区”“上野”“下野”。只有输入开头没写的时候，才说“上路”“下路”。
+- river 是小龙和大龙。小龙就是暴君（小地图上金色的图标），大龙就是主宰（紫色的图标）。pit 是它在哪边的河道（river_top 是小地图上方那条边路旁的河道，river_bot 是下方那条；说的时候按边路的名字叫），state 是 alive（在场）、away（不在）或者 "in 20 s"（20 秒后刷新）。说话时叫“小龙”“大龙”，不要叫“河道大怪”。
 - ally_red_buff、ally_blue_buff 是我方的红 buff 和蓝 buff，enemy_red_buff、enemy_blue_buff 是敌方的。说话时要分清红蓝。camp 是小野怪。
-- zone 是这个位置的名字。near_ally_mid_1 是我方中路一塔旁边（1 是外塔，2 是二塔，3 是高地塔，base 是水晶）；near_enemy_red_buff 是敌方红 buff 旁边；mid_lane 是在中路兵线上；own_side_top、enemy_side_bot 是某一方半场靠上或靠下的一侧（野区或线旁）；river_top、river_bot 是河道的上半和下半。
+- zone 是这个位置的名字。near_ally_mid_1 是我方中路一塔旁边（1 是外塔，2 是二塔，3 是高地塔，base 是水晶）；near_enemy_red_buff 是敌方红 buff 旁边；mid_lane 是在中路兵线上；own_side_top、enemy_side_bot 是某一方半场靠上或靠下的一侧（野区或线旁）；river_top、river_bot 是河道靠 top 边路的一段和靠 bot 边路的一段。
 - unseen_s：这个英雄已经这么多秒没在小地图上出现了，pos 是最后看见他的地方。没有 unseen_s 就是现在看得见。pos 是 null 表示这局还没见过他。
 - dead 为 true：这个英雄阵亡了（游戏自己在小地图旁边的头像栏里显示的），respawn_in_s 是还有几秒复活，数字没读出来时没有这一项。阵亡的英雄不在地图上，他不是“消失”，也不是“位置不明”：数双方人数、判断某个敌人会不会来的时候，要把他去掉，直到他复活。
 - dead 的英雄带 sure: false：那一方有一个人阵亡是确定的（人数是准的），但是不是这个英雄没有把握（阵亡头像是灰的，认不太准）。这时候按人数说话，不要把话建立在“偏偏是他死了”上。
@@ -598,7 +599,11 @@ def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, bri
     named = now["s"].get("lane_names")  # the same all game: said once here, not on every row
     if named:
         river = {v["pit"]: k for k, v in (now["s"].get("river") or {}).items()}
-        lines.append(f"这一局上路是{named['top']}，下路是{named['bot']}" + "".join(f"，{river[pit]}在{where}" for pit, where in (("river_top", "上河道"), ("river_bot", "下河道")) if pit in river) + "。")
+        lines.append(
+            f"这一局 top 那条边路是{named['top']}，bot 那条是{named['bot']}。地名只用这两个名字：river_top 叫“{named['top']}河道”，river_bot 叫“{named['bot']}河道”，own_side_top、enemy_side_bot 这样的叫“我方{named['top']}一侧”“敌方{named['bot']}一侧”"
+            + "".join(f"；{river[pit]}在{named[side]}河道" for pit, side in (("river_top", "top"), ("river_bot", "bot")) if pit in river)
+            + "。"
+        )
     if mode.gold_per_min:
         lines += ["", f"模式：{mode.name}。" + progress(now["s"].get("me") or {}, g, mode.gold_per_min)]
     stage = stage_at(g)
@@ -748,15 +753,16 @@ class Coach:
             return out | {"error": "refusal", "message": "模型拒绝了这一次请求"}
         try:
             a = None if got["stopped"] == "max_tokens" else answer(got["text"])  # an answer that was cut off is not one, whatever of it can be read
-            call = str(a.get("call") or "").strip()  # a model held to no schema may leave fields out when it has nothing to say
-            fact = str(a.get("fact") or "").strip().rstrip("，,。.！!：:")
+            names = now["s"].get("lane_names")
+            call = lane_words(str(a.get("call") or "").strip(), names)  # a model held to no schema may leave fields out when it has nothing to say
+            fact = lane_words(str(a.get("fact") or "").strip().rstrip("，,。.！!：:"), names)
             speak = bool(a["speak"]) and bool(call)
             whole = f"{fact}，{call}" if fact else call
             near = now["s"].get("near_me") or {}
             held = hold(now["g"], call, a.get("urgency") == "now", said, len(near.get("enemies") or []) > 1 + len(near.get("allies") or [])) if speak else ""
             speak = speak and not held
             cited = _ids(a.get("cards") or [])  # a model held to no schema may leave the list out
-            points = [(str(x.get("text") or "").strip(), _ids(x.get("cards") or [])) for x in (a.get("brief") or [] if stage else [])][:BRIEF_MAX]
+            points = [(lane_words(str(x.get("text") or "").strip(), names), _ids(x.get("cards") or [])) for x in (a.get("brief") or [] if stage else [])][:BRIEF_MAX]
         except (ValueError, KeyError, TypeError, AttributeError):
             return out | {"error": "bad_answer", "message": "模型的回答读不出来" + ("（输出被截断）" if got["stopped"] == "max_tokens" else ""), "raw": got["text"][:RAW_KEPT]}
         _, index = K.digest(game.role or K.GENERAL, game.hero)
@@ -764,7 +770,7 @@ class Coach:
             "speak": speak,
             "fact": fact if speak else "",
             "call": call if speak else "",
-            "read": str(a.get("read", "")).strip(),
+            "read": lane_words(str(a.get("read", "")).strip(), names),
             "urgency": a.get("urgency") if a.get("urgency") in ("now", "soon", "info") else "info",
             "cards": [K.shown(index[c]) for c in cited if c in index],
             "unknown_cards": [c for c in cited if c not in index],
@@ -779,6 +785,31 @@ class Coach:
             if kept:
                 said.append(Said(now["g"], "\n".join(x["text"] for x in kept), stage.key))
         return out
+
+
+LANE_WORDS = (  # how a model names a side of the map from the JSON's top and bot, and what the player calls it. The longer first
+    (r"上河道", "{top}河道"),
+    (r"下河道", "{bot}河道"),
+    (r"上半(?:区|图|场)?", "{top}一侧"),
+    (r"下半(?:区|图|场)?", "{bot}一侧"),
+    (r"(?<!马)上野区?", "{top}野区"),
+    (r"下野区?", "{bot}野区"),
+    (r"(?<!马)上路", "{top}"),
+    (r"(?<![一这])下路", "{bot}"),
+)
+
+
+def lane_words(text: str, names: dict | None) -> str:
+    """`text` with the two sides of the map named by their lanes: the player, 2026-12-17: "别说上河道下河道 说对抗路发育路".
+
+    The rules ask the model for it; this holds when it does not listen (deepseek-flash kept writing "上河道" and "下路"
+    beside rules that already asked for the lanes' names). Before the game's river monsters are read, which lane is
+    which is not known and the text is left as it is."""
+    if not names or not names.get("top") or not names.get("bot"):
+        return text
+    for pattern, word in LANE_WORDS:
+        text = re.sub(pattern, word.format(**names), text)
+    return text
 
 
 def alike(a: str, b: str) -> float:

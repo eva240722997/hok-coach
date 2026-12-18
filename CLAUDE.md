@@ -34,7 +34,9 @@ order and which parts exist.
   last one, or worded like a recent one, is shown small and not said
   (`agent.hold`); an urgent one while he is outnumbered always is. A call
   starts from where the player stands now (`me.zone`, `farm`), not from the
-  lane his role began on. As each stage of the game begins the coach also writes a briefing of
+  lane his role began on. A place is named by its lane (发育路河道, 敌方对抗路
+  一侧), never as upper or lower: the page's `placeName` and the rules say
+  so, and `agent.lane_words` rewrites what the model wrote. As each stage of the game begins the coach also writes a briefing of
   how the player's hero and role play it; a point of it that rests on no card
   is dropped. What the coach knows of a hero comes from the cards only.
   A mode (`coach.agent.MODES`) is what the player wants out of the game: the
