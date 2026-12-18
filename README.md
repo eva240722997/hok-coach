@@ -323,7 +323,7 @@ fetches 4.5 GB of weights; after that it is ready in about 7 s), and
 `uv run hok voice` runs it in a terminal. It speaks in the voice of a clip:
 put `data/voice/<name>.wav` (5 to 15 s of one speaker) beside `<name>.txt`
 with the clip's words, and `<name>` is in the menu. Use your own voice or a
-made one, not someone else's. A call of 20 characters is ready 1.5 to 1.9 s
+made one, not someone else's; `docs/VOICE_RUNBOOK.md` has the steps. A call of 20 characters is ready 1.5 to 1.9 s
 after it is shown and takes 5 to 6 s to say.
 
 ElevenLabs is the paid choice in the same menu, with `ELEVENLABS_API_KEY` set
