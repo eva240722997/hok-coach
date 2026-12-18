@@ -47,6 +47,7 @@
   .live img:not([src]) { visibility: hidden; }
   .live-help { position: absolute; inset: 0 0 46px 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 18px 28px; color: #c5cfdb; font-size: 14px; line-height: 1.75; background: #000a; }
   .live-help:empty { display: none; }
+  .live-help a { color: #8fc1ff; }
   .live-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center; padding: 8px 10px; background: linear-gradient(transparent, #000d 45%); }
   .live-bar label { color: var(--text); font-size: 12.5px; display: flex; align-items: center; gap: 5px; white-space: nowrap; }
   .live-bar .chip { background: #0d1016cc; color: var(--text); white-space: normal; }
@@ -467,6 +468,7 @@ function showLive() {
   let chip = "没在读", help = "";
   if (!on) {
     help = !here ? "实时画面只能在运行教练的这台电脑上开关和观看。在这里仍然看得到读出的战局和教练的话。"
+        + (live.info.local ? `<br>你就在这台电脑前？这个页面是用家里网络的地址打开的，换成本机地址就能按「开始」：<a href="${esc(live.info.local)}">${esc(live.info.local)}</a>` : "")
       : mine && s.screen.state === "lost" ? esc(s.screen.error || "画面断了") + "<br>接好线，再按「开始」。"
       : !dev.ready ? "adb 现在看不到这台设备：接上线，打开 USB 调试。"
       : dev.known ? "按「开始」读这台设备的屏幕。只是看：不碰设备，不取声音。<br>在加载画面之前开始，教练才知道这局的十个英雄。"
@@ -505,7 +507,7 @@ async function liveTick() {  // twice a second: the states the page does not hav
   L.busy = false;
   showLive();
 }
-function liveShot() {  // the screen's picture, four times a second, one request at a time
+function liveShot() {  // the screen's picture, as often as the device sends one (30 a second at most), one request at a time
   const L = live.on;
   if (!L || L.shot || !live.info.here || !L.status || L.status.serial !== L.serial || L.status.screen.state !== "on" || document.visibilityState !== "visible") return;
   L.shot = true;
@@ -851,7 +853,7 @@ video.addEventListener("seeking", hush);
 $("onlyCalls").onchange = () => { localStorage.setItem("hok.onlyCalls", $("onlyCalls").checked ? "1" : "0"); $("coach").classList.toggle("only-calls", $("onlyCalls").checked); };
 setInterval(loop, 200);
 setInterval(liveTick, 500);
-setInterval(liveShot, 250);
+setInterval(liveShot, 33);
 setInterval(refreshDevices, 5000);
 init();
 </script>

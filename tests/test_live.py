@@ -80,6 +80,7 @@ def test_the_screen_is_only_watched():
     assert args[:5] == [f"CLASSPATH={S.ON_DEVICE}", "app_process", "/", "com.genymobile.scrcpy.Server", "5.0.1"]
     assert "control=false" in args and "audio=false" in args and "power_on=false" in args  # no channel for a touch or a key, no sound taken, the device not woken
     assert not any(a.startswith("control=") and a != "control=false" for a in args)
+    assert "max_fps=30" in args and S.Screen("T")._recent.maxlen >= 3 * S.FPS  # the rate the player asked for, and the rate shown is counted over three seconds of it
     assert {"--no-control", "--no-audio", "--no-window", "--no-power-on"} <= set(S.WATCH_ONLY)  # and the same for a recording
 
 
@@ -156,7 +157,9 @@ def test_a_devices_screen_is_read_and_the_newest_picture_is_the_one_given(tablet
         time.sleep(0.02)
     t, picture = screen.frame()
     assert picture.shape == (48, 64, 3) and abs(int(picture.mean()) - 200) <= 4 and 0 <= t < 5
-    assert screen.jpeg()[:3] == b"\xff\xd8\xff"
+    first = screen.jpeg()
+    assert first[:3] == b"\xff\xd8\xff"
+    assert screen.jpeg() is first and screen.jpeg(width=32) is not first  # a still screen asked for again: the picture made already, not made anew
     status = screen.status()
     assert (status["state"], status["size"], status["frames"], status["error"]) == ("on", [64, 48], 3, "")
     started = next(c for c in d.calls if c[:4] == ("adb", "-s", "TAB1", "shell"))

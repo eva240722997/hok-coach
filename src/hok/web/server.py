@@ -206,6 +206,8 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
     def live_status(request: Request):
         """The devices adb sees, and the session, if one is on."""
         out = {"ok": True, "message": "", "devices": [], "session": None, "here": here(request), "sites": S.sites_pov(), "lanes": S.lanes_pov()}
+        if not out["here"]:  # the address this machine's own browser opens the page at, for the person who came by the home network's name while sitting at it
+            out["local"] = f"http://localhost:{(request.scope.get('server') or ('', 8791))[1]}"
         try:
             if not live.get("tools"):
                 live["tools"] = SC.server()  # asked once: scrcpy is not installed or removed while the page is open

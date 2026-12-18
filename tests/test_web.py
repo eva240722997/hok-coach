@@ -289,7 +289,9 @@ def test_the_page_lists_the_devices_adb_sees_and_which_can_be_read_live(tablet, 
     assert got["ok"] and got["here"] and got["session"] is None
     assert [(d["serial"], d["model"], d["ready"], d["known"]) for d in got["devices"]] == [("T1", "SM X800", True, True), ("P2", "P2", False, False)]
     assert got["sites"]["ally_mid_1"]["kind"] == "tower" and set(got["lanes"]) == {"top", "mid", "bot"}  # the map a live state is drawn on
-    assert not client().get("/api/live", headers=AWAY).json()["here"]
+    away = client().get("/api/live", headers=AWAY).json()
+    assert not away["here"] and away["local"].startswith("http://localhost:")  # opened by the home network's name: told the address that works on this machine
+    assert "local" not in got
 
     def none():
         raise SC.ScreenError("no-scrcpy", "这台电脑上没有 scrcpy（brew install scrcpy）")

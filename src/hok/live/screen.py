@@ -42,7 +42,7 @@ SESSION, CONFIG, KEY = 1 << 63, 1 << 62, 1 << 61  # the flags in a packet's firs
 PTS = KEY - 1
 PACKET_MAX = 16 << 20  # no packet of a screen is this large: a size beyond it is a stream read out of step
 MAX_SIZE = 1920  # the longer side of what the device sends, px
-FPS = 10  # frames a second the device sends at most; the readers take two
+FPS = 30  # frames a second the device sends at most. The readers take two; the rest is for the picture on the page, at the player's asking ("set fps to 30", 2026-12-17). With BIT_RATE it is what a recording is made at, and the readers are scored on recordings
 BIT_RATE = 8_000_000
 RECORD_FPS = 30
 # What makes it watching only. `control=false`: the server opens no channel that could carry a touch or a key.
@@ -171,7 +171,8 @@ class Screen:
         self._lock = threading.Lock()
         self._last = None  # (seconds since the start, frame number, the decoded frame)
         self._picture: tuple[int, np.ndarray] | None = None
-        self._recent: deque[float] = deque(maxlen=50)
+        self._jpeg: tuple[tuple[int, int, int], bytes] | None = None  # the last picture made for the page, and of which frame
+        self._recent: deque[float] = deque(maxlen=240)  # when the last frames came, for the rate over three seconds: room for more than the device sends in that time
         self._sock: socket.socket | None = None
         self._proc: subprocess.Popen | None = None
         self._port: int | None = None
@@ -267,8 +268,7 @@ class Screen:
             self.state = "lost"
             self.error = self.error or "画面断了（线被拔掉，或者设备关了调试）"
 
-    def frame(self) -> tuple[float, np.ndarray] | None:
-        """The newest picture: (seconds since the start at which it arrived, BGR). None before the first one."""
+    def _newest(self) -> tuple[float, int, np.ndarray] | None:
         with self._lock:
             last = self._last
             if last is None:
@@ -276,20 +276,31 @@ class Screen:
             t, n, frame = last
             if self._picture is None or self._picture[0] != n:
                 self._picture = (n, frame.to_ndarray(format="bgr24"))
-            return t, self._picture[1]
+            return t, n, self._picture[1]
+
+    def frame(self) -> tuple[float, np.ndarray] | None:
+        """The newest picture: (seconds since the start at which it arrived, BGR). None before the first one."""
+        got = self._newest()
+        return None if got is None else (got[0], got[2])
 
     def jpeg(self, width: int = 960, quality: int = 70) -> bytes | None:
         """The newest picture, made smaller, for the page."""
         import cv2
 
-        got = self.frame()
+        got = self._newest()
         if got is None:
             return None
-        img = got[1]
+        key, made = (got[1], width, quality), self._jpeg  # the page asks as fast as the screen sends; a still screen is not made into the same picture again
+        if made is not None and made[0] == key:
+            return made[1]
+        img = got[2]
         if img.shape[1] > width:
             img = cv2.resize(img, (width, round(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
         ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
-        return buf.tobytes() if ok else None
+        if not ok:
+            return None
+        self._jpeg = (key, buf.tobytes())
+        return self._jpeg[1]
 
     def status(self) -> dict:
         now = time.monotonic()

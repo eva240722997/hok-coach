@@ -1910,8 +1910,15 @@ server file is copied to the device, started there, and sends the screen as
 H.264 over adb. It is started with `control=false audio=false power_on=false`:
 no channel that could carry a touch or a key is opened, no sound is taken, the
 device is not woken (a test holds these three). Each packet is decoded as it
-arrives (PyAV), at most 1920 px on the long side and 10 pictures a second; a
-still screen sends none. scrcpy says of its own protocol that it changes
+arrives (PyAV), at most 1920 px on the long side and 30 pictures a second; a
+still screen sends none. The readers take two a second; the rest is for the
+picture on the page, which asks for one as often as the device sends one. It
+was 10 a second until the player asked for 30 (2026-12-17), which with the
+same bit rate is what a recording is made at. Measured on the tablet in the
+game's lobby: 29.9 pictures a second arrive, decoding them and making the
+page's pictures takes 16% of one core, and a picture for the page (960 px
+wide, about 73 KB) is handed over in 1.3 ms; one made already is not made
+again for a still screen. scrcpy says of its own protocol that it changes
 without notice, so the reader is written against versions 4 and 5 and refuses
 another. On the Galaxy Tab S8+ (2800x1752, sent as 1920x1200) the first
 picture came 0.54 s after asking, and after stopping nothing is left running
@@ -1998,7 +2005,10 @@ the coach is asked with the time of the newest state. A device's screen can
 show anything on the device, so starting, stopping and the picture are refused
 to any page not opened on this machine (by the name the page was reached
 through; `hok serve --live-lan` opens them to the home network) and to another
-site's page in this machine's browser. The page keeps the display awake while
+site's page in this machine's browser. The player twice opened the page on
+this machine by the home network's name and could not press 开始: a page
+refused this way is now told the address that works here
+(`http://localhost:<port>`) and shows it as a link. The page keeps the display awake while
 a game is read: a browser slows a page that is not shown, and the coach with
 it.
 
