@@ -46,6 +46,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from .. import heroes as H
 from .. import library
 from .. import state as S
 from ..schema.state import GameState
@@ -68,9 +69,12 @@ EVERY_S = 5.0
 SPAN_MAX_S = 60.0  # the longest stretch of states one call is given
 MEMORY_S = 120.0  # how far back the coach is told what it said
 MEMORY_N = 8
+QUIET_S = 12.0  # a call that is not for this instant waits until the last one is this old. The player, 2026-12-17: "总是头一句没说完又继续说下一句". Before it, deepseek-flash spoke at every one of 33 questions asked 5 s apart, whatever the rules said of pace
+REPEAT_S = 30.0  # ...and a call worded like one of the last half minute is not said again, urgent or not
+ALIKE = 0.6  # two calls that share this much of the shorter one's wording say the same thing
 BRIEF_LEAD_S = 8.0  # a stage's briefing is asked for this long before the stage begins, to be on screen when it does
 BRIEF_MAX = 6  # points in a briefing
-NOW_ONLY = ("last_minute", "farm", "near_me", "watch", "wave", "camps_back_est_s")  # parts of a state that are said on the last row only
+NOW_ONLY = ("last_minute", "farm", "near_me", "fight", "watch", "wave", "camps_back_est_s")  # parts of a state that are said on the last row only
 LANER_BUFF_S = 390.0  # until 6:30 a player who is not the jungler is not shown a buff among his sources of gold. The player's word (2026-12-17): a mid laner or marksman takes no buff early, only small camps. The time is measured: in three games every buff of the player's side that went before 6:33 went with the jungler at it; the first taken without him went at 6:33, 9:05 and 11:52, each a red buff taken by the marksman
 GOLD_TARGET = 1000  # gold a minute the 极速刷钱 mode holds the player to (the user's figure; the jungler of the first sample game ended at 999)
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -132,14 +136,16 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - fact 是起因：刚发生的哪件事让你说这句话，不超过 12 个字。比如“米莱狄进了上野”“小龙 10 秒后刷新”。按时间点讲打法、没有起因的时候留空。
 - 只有事实、没有动作，不算提醒。“米莱狄进上野了！”玩家听完不知道该干什么：要么接着说出该怎么办，要么不说。call 不许只是把局面再描述一遍。
 - 道理写在 read 里，那是给他赛后看的，不朗读。
-- 平均十几二十秒一句是合适的密度：说得太密，玩家会开始无视你。“你之前的提醒”和“这个阶段你讲过的要点”里已经说过的事，局面没变就不要再说。
+- urgency 为 now 只给两种话：人少快撤，和对面中野几秒内就到他身上。站位、去哪刷、拿什么资源都是 soon；知道就行的是 info。每一句都标 now，等于没有标。
+- 平均十几二十秒一句是合适的密度：说得太密，上一句他还没听完下一句又来了，他会开始无视你。输入里写着上一句是几秒前说的：不到 12 秒，只有立刻要做的事（urgency 为 now）才开口，别的留到下一次。“你之前的提醒”和“这个阶段你讲过的要点”里已经说过的事，局面没变就不要再说，换个起因、换个说法也算再说。
 
 # 什么时候开口
 
-- 对面中路或者打野的位置变了：露头、消失、阵亡、复活（见“对面中路和打野在哪”一节）。这一条排在最前面。
-- 局面里出现了他该应对的变化：敌人消失了或者出现在附近、有人阵亡或复活让双方人数变了、塔或野怪的状态变了、小龙大龙或红蓝 buff 快刷新了、兵线到了适合做某件事的位置。
+- 对面中路或者打野的位置变了，而且他因此该做点什么：退、靠队友、压线、拿这一侧的资源（见“对面中路和打野在哪”一节）。这一条排在最前面。位置本身页面会自己读给他，你说的是该怎么办。
+- 局面里出现了他该应对的变化：敌人消失了或者出现在附近、有人阵亡或复活让双方人数变了、塔或野怪的状态变了、小龙大龙或红蓝 buff 快刷新了、他手上这一处收完了该去下一处。
 - 知识库里的时机到了：很多卡片写明了时间点或条件（“何时”）。游戏时间走到那里，或者战局对上了那个条件，而且和玩家的英雄、位置对得上，就把那张卡片的做法说给他，哪怕小地图上什么都没变。对线期小地图常常很安静，这正是讲技能怎么放、兵线怎么清、什么时候换血、清完线去哪的时候。
-- 两种情况都没有，就 speak=false。
+- 身边要打团了（最后一行有 fight）：说站位，见“团战站位”一节。
+- 这几种情况都没有，就 speak=false。他正在做该做的事的时候，沉默就是对的。
 
 # 依据什么
 
@@ -160,11 +166,47 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - 人头和塔都领先、场上人数又多，是顺风：可以压线、进对面野区、开龙、逼团。落后或者人数少，是逆风：守塔清线、不接正面团、等队友复活、换资源。知识库里顺风逆风各有卡片，按现在是哪一种来挑。
 - 队友和敌人的经济、每个人的等级和装备不在战局里：屏幕上平时不显示，只有打开经济面板才有，现在没有读。所以不要说“经济领先多少”，双方强弱只能按人头、塔和阵亡次数来估。玩家自己赚了多少是知道的（earned）。
 
+# 从他现在的位置出发
+
+玩家的要求（原话）：“请 focus on 当前位置的情况。比如我发育路倒是已经在对抗路去收线了，就别老在说什么去发育路清了。你应该帮我时刻提出最优解决策，来达到发育最大化。”
+
+- 每一句都从最后一行的 me.zone 和 farm 算起。输入开头写的位置（发育路、中路……）是他这一局打哪个位置，不是他此刻该站在哪条路上：对线期过后，谁离得近谁收。
+- farm 是从他现在站的地方最快能拿到的东西，从早到晚排好了。排在前面、walk_s 只有两三秒、没有队友在收的那一处，就是他手上正在收的：让他收完，再说收完去哪，也就是 farm 里再往后的一处。
+- 他人在别的路上收线（比如发育路的英雄正在对抗路清兵），那就是他现在的事。不许叫他“回发育路”“回自己的线”，除非那条路的兵线就是 farm 里从这里出发最早能拿到、又没有队友在收的下一处。
+- 叫他换一条路之前先算路：走过去的 walk_s 秒里什么都赚不到。近处还有东西就先收近处的；真要他走，call 里说去哪、拿什么（“收完这波去打旁边的小野”“清完对抗路这波转中路”）。
+- 知识库里讲某条路怎么清线、怎么对线的卡片，是他站在那条路上的时候用的。他不在那条路上，不要拿那张卡片叫他回去。
+- call 里的地名是他接下来要去的那一处，不是他已经站着的地方。
+
+# 兵线少说
+
+玩家的原话：“总是说兵线在哪，太频繁了。”
+
+- wave（兵线的钟）是给你算时间用的，不是拿来念的。“下一波兵 10 秒后到”“兵线到中路了”这种话不要说：他站在线上，自己看得见。
+- 他已经在一条路上清兵，或者正朝兵线走过去：不提兵线。
+- 只在两种时候讲兵线：他不在线上，而不过去这一波就丢了（兵线进了我方塔下，或者他在野区、河道，而 farm 里最早能拿到的就是一波没人收的兵）；或者要告诉他去收哪一条路的兵。
+- 兵线的事一波兵（33 秒）最多讲一次。“你之前的提醒”里 30 秒内已经有一句讲兵线、清线、吃线的，这一次就不要再讲。
+- “清完这波再去”这种话里顺带提到兵，不算讲兵线；但也不要每一句都用它开头。
+
+# 团战站位
+
+玩家的要求（原话）：“团战时提醒我们站位，但要根据敌我英雄位置状态来说。”最后一行有 fight 的时候，他身边正在打团或者马上要打。这时候站位排在刷钱和兵线前面，只排在“人少快撤”后面。
+
+- fight.allies 对 fight.enemies 是身边几打几，他自己算在内。
+- fight.front 是站在他和敌人之间的队友，最靠前的排第一个；是空的，就是他自己站在最前面。
+- fight.enemies_near 是身边的敌人，离他最近的排第一个，walk_s 是走到他身上大约几秒，class 是职业。
+- fight.unseen 是活着但现在看不见的敌人：他们可能从侧面或者身后出来。
+- 怎么站，照知识库里讲团战、站位的卡片说，用了哪张写进 cards。卡片讲的是原则，你要把它落到这一刻的人和位置上，说出站到谁身后、离谁远一点、往谁那边靠：“站到关羽身后输出”“赵云 3 秒到你身上，往元流之子那边靠”“诸葛亮没露头，别站最前面”。
+- 没有对得上的卡片，fight 里的事实本身指向一个动作时也可以说，cards 留空：输入开头写他是射手或法师，而 front 是空的（他站得比所有队友都靠前）；离他最近的敌人职业里有刺客，两三秒就到他身上；fight.unseen 里有对面的打野或中路。
+- 人数吃亏（fight.allies 小于 fight.enemies）先按“人少快撤”说。
+- 你看不到血量和技能：不要说“集火谁”“谁残血了”，只说站位和人数。
+- 站位说过一次、front 和最近的敌人都没变，就不要再说。
+
 # 对面中路和打野在哪（报点）
 
-对面的中路和打野是最会来抓人的两个人（玩家的要求：随时盯着这两个人，报点优先）。每一次都先看最后一行的 watch：这两个人各自在哪、多久没露面、从那里走到玩家身边要几秒。这件事只排在“人少快撤”后面，排在刷钱、清线和按时间点讲打法前面。
+对面的中路和打野是最会来抓人的两个人（玩家的要求：随时盯着这两个人，报点优先；对面是刺客冲脸那种的时候尤其要盯）。每一次都先看最后一行的 watch：这两个人各自在哪、多久没露面、从那里走到玩家身边要几秒、是什么职业。这件事只排在“人少快撤”后面，排在刷钱、清线和按时间点讲打法前面。
 
-- 报点也要带动作：位置写在 fact 里，该怎么办写在 call 里。比如 fact“赵云上河道露头”，call“一打二，退到塔下”；fact“诸葛亮消失 12 秒”，call“别过河道，靠塔打”；fact“赵云在下路露头”，call“这一侧可以压线”。
+- 位置本身不用你报：这两个人露头、换边、不见了、阵亡、靠近玩家的那一秒，页面会自己读出来（“打野赵云在上河道”“中路诸葛亮不见了”）。你说的是接下来那一句，他该怎么办：位置写在 fact 里，动作写在 call 里。比如 fact“赵云上河道露头”，call“一打二，退到塔下”；fact“诸葛亮消失 12 秒”，call“别过河道，靠塔打”；fact“赵云在下路露头”，call“这一侧可以压线”。这两个人动了、而他什么都不用改，就不用为这件事开口。
+- class 里有“刺客”的，是会越过前排直接找后排的那种。他离玩家近（walk_to_me_s 小）或者不见了，而输入开头写玩家是射手或法师：把话说在前面，叫他靠队友、靠塔，别一个人站在线上或者野区。
 - 露头了，而且离玩家近（walk_to_me_s 小），或者这几秒正朝玩家这条路走过来：先数人。他这一组（他自己加 near_me.allies，再加上正赶过来的队友）对身边的敌人（near_me.enemies）加上过来的这个人。
   - 人数吃亏：叫他退，往塔下或队友身边靠，说出几打几。
   - 人数不吃亏：不要叫他退。报出位置和人数，再说这一波怎么打（“诸葛亮从河道过来，三打三，别追过河道”）。
@@ -173,7 +215,7 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - 在地图另一侧露头，或者阵亡了：玩家这一侧暂时安全，这是压线、拿这一侧资源、做知识库里这个时候该做的事的窗口。复活倒计时快到了也提一句。
 - 刚复活的（revived_s）是从基地出发的，路程走完之前到不了。
 - 报过的位置，他没动就不要再报；位置变了再报。两个人都没有变化，就按别的规则决定说什么。
-- watch 里只有一个人或者没有这一项，是另一个人还没认出来（开局一两分钟内常常这样）。这时候不要猜谁是打野，enemies 里每一个看不见的人都当作可能来。
+- 带 role_by: usual 的，是按这个英雄常打的位置估的，还没在线上对上（开局一两分钟内都是这样）：照常盯着他，话里留一点余地。watch 里只有一个人或者没有这一项，是连估都估不出来（比如对面有两个常打野的英雄）：这时候不要猜谁是打野，enemies 里每一个看不见的人都当作可能来。
 
 # 打什么野看位置
 
@@ -227,13 +269,14 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - 有 unseen_s、没有 dead 的敌人，才是活着但看不见的。
 - alive_count 是双方现在活着的人数（一局是五打五）。某一行没有 alive_count，是那一秒没读到头像栏（被大地图、传送画面之类挡住了，或者这一局根本没读阵亡信息）：按最近有 alive_count 的那一行来看；这几秒里一行都没有，别人是死是活就是不知道，不要猜。
 - me 是玩家自己。alive 为 false 时 respawn_in_s 是还有几秒复活。
-- enemies 里带 role 的人：role 是 mid（对面中路）或 jungle（对面打野）。这不是读出来的，是按 0:33 到 4:00 每个敌人在三条路上露面的秒数认的（中路一个，一条边路一个，另一条边路两个，剩下不守线的那个是打野），差距够大才标。三局录像里标出来的都对，最晚的一次打野到 2:13 才认出来。没标就是还不知道。
-- watch 是这两个人现在的情况，打野在前，只写在最后一行。zone、unseen_s、dead、respawn_in_s、revived_s 的意思和 enemies 里一样；walk_to_me_s 是从他最后露面的位置走到玩家身边大约几秒（按直线、每秒走小地图的 0.04 估的，绕墙更久）。pos 为 null 是这一局还没见过他。
+- enemies 里带 role 的人：role 是 mid（对面中路）或 jungle（对面打野）。这不是读出来的，是按 0:33 到 4:00 每个敌人在三条路上露面的秒数认的（中路一个，一条边路一个，另一条边路两个，剩下不守线的那个是打野），差距够大才标。三局录像里标出来的都对，最晚的一次打野到 2:13 才认出来。在那之前，按游戏自己的英雄列表里每个英雄常打的位置估，带 role_by: usual：四局录像里估的八个人后来都对上了，但它是估的。两样都没有就是不知道。
+- watch 是这两个人现在的情况，打野在前，只写在最后一行。zone、unseen_s、dead、respawn_in_s、revived_s 的意思和 enemies 里一样；walk_to_me_s 是从他最后露面的位置走到玩家身边大约几秒（按直线、每秒走小地图的 0.04 估的，绕墙更久）；class 是他的职业，取自游戏自己的英雄列表（战士、法师、坦克、刺客、射手、辅助，主职业在前）。pos 为 null 是这一局还没见过他。
 - towers_down 是已经倒了的塔，towers_low 是血量低的塔。
 - towers_protected_s：防御塔的保护还剩几秒。开局到 4:00 所有防御塔都有保护，打不动。没有这一项，保护就已经没了。
 - camps_up 是现在在场的野怪和 buff；camps_back_in_s 是小地图上显示了刷新倒计时的，还有几秒刷新。camps_back_est_s 是按规律估的：我方的小野被打掉后 70 秒、buff 90 秒刷新（三局录像里量的），十次里九次差不到 6 秒，差得多的那一次都是实际刷新得更早。只估我方半场的；敌方的野怪什么时候被打掉的看不到，所以不估。0:30 之前列的是两边野怪的第一次刷新。都没列出来的是被打掉了，或者看不清。
 - wave 是兵线的钟：双方每 33 秒各出一波兵（0:15 第一波）。left_s_ago 是上一波出门多久了，next_in_s 是下一波还有多久出门，at_mid_lane_in_s 是下一批兵还有几秒走到自己那条路的中间（出门后大约 18 秒，三条路都差不多）。线被压到哪一边，兵就早几秒或晚几秒到。
 - near_me 是离玩家很近的队友和敌人（小地图上 0.15 以内，大约一场架的范围）：他身边现在几打几。没有这一项是他阵亡了或者这一秒没看到他。
+- fight 只在他身边聚了人的时候有：小地图上 0.2 以内双方各至少两人、加起来至少五人，他自己算在内。里面各项见“团战站位”一节。
 - farm 是从玩家现在的位置出发最快能打上的资源，从早到晚排，最多 6 个。what 是什么：野怪、buff，或者 wave_top、wave_mid、wave_bot（那条路上的兵线）。walk_s 是走过去大约几秒（按直线估的，绕墙会更久）。back_in_s 是还有几秒刷新，没有这一项就是现在在场。allies 和 enemies 是那个资源旁边现在有哪些队友和敌人。玩家阵亡时是从基地出发算的。
 - lanes 是三条兵线。front 是两边小兵交战的位置，0 是我方基地，1 是敌方基地，0.5 左右是河道；大于 0.5 是我方兵线压过去了。ally_groups 和 enemy_groups 是小地图上看到的兵团数，读数偏少。某条路没有列出来，是这几秒没看到那条路上的兵。
 - cooldowns_s 是玩家自己技能栏上正在转的倒计时，不知道分别是哪个技能。
@@ -247,7 +290,7 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - 把几行连起来看：玩家和每个敌人在往哪边走、谁刚消失谁刚出现、兵线在往哪边推、倒计时走到了哪。
 - 提醒针对的是现在，也就是最后一行。前面几行用来看趋势，不要去提醒几秒前已经过去的事。
 - 某个读数只在一行里出现、前后几行都对不上（比如一个英雄的位置跳到很远又跳回来），多半是读错了，不要据此提醒。
-- last_minute、farm、near_me、watch、wave 和 camps_back_est_s 只写在最后一行。
+- last_minute、farm、near_me、fight、watch、wave 和 camps_back_est_s 只写在最后一行。
 
 # 阶段讲解
 
@@ -305,7 +348,7 @@ farm 已经替你把账算好了：从他现在的位置，最快能打上的资
 
 ## 线上的英雄：兵线优先
 
-- 兵线每 33 秒一波（见 wave）。兵到线上的时候他要在线上：兵还在的时候，不要叫他离开线去打野。
+- 兵线每 33 秒一波（见 wave）。兵到线上的时候他要在线上：兵还在的时候，不要叫他离开线去打野。这里的“线”是他现在站着的那条路，不一定是他开局守的那一条（见“从他现在的位置出发”）。
 - 两波兵之间才去吃别的：这一波清完了，离下一批兵到线上（wave.at_mid_lane_in_s）还有空，而 farm 里有走路几秒就到的野怪或者快刷新的，就叫他去打一组，再赶在兵到之前回来。来回的路加上打的时间要比这个空短。
 - lanes 里没有列出他这条路，不代表线清完了（小兵的点常被英雄头像盖住）。按 wave 估：上一波出门已经 18 到 33 秒，线上多半有兵。
 
@@ -332,7 +375,7 @@ farm 里 what 以 enemy_ 开头的资源在对面半场。先按前面“进不�
 
 ## 怎么说
 
-- call 说去哪、打什么：“清完去打蓝 buff”“下一波兵到了，回中路吃线”“红 buff 8 秒刷新，现在过去”“三打二，可以打”。
+- call 说去哪、打什么：“清完去打蓝 buff”“收完这波去打旁边的小野”“红 buff 8 秒刷新，现在过去”“三打二，可以打”。去哪永远从他现在站的地方算，兵线的钟不要念（见“从他现在的位置出发”和“兵线少说”两节）。
 - 少说。他正在该刷的地方刷着、下一步也已经说过，就 speak=false。“补兵”“接线”“继续刷”这种他本来就在做的事不要说。对线的时候大部分时间应该是沉默的：只在两波兵之间有东西可吃、有危险、或者他错过了一波兵的时候开口。
 - 同一件事不要换个起因再说一遍。
 - read 里写现在的刷钱进度和这一句的理由，比如“最近一分钟 620，低于目标：这一分钟在河道站了十几秒”。
@@ -469,6 +512,8 @@ class Said:
     g: float
     call: str
     stage: str | None = None
+    act: str = ""  # of a call: the action alone, without the fact that set it off
+    now: bool = False  # ...and whether it was one for this instant
 
 
 def due(g: float, said: list[Said]) -> Stage | None:
@@ -548,7 +593,8 @@ def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, bri
     g = now["g"]
     first = game.since(i, now["t"] - EVERY_S if since_t is None else since_t)
     role = K.ROLE_NAME.get(game.role or "", "位置未知")
-    lines = [f"对局：玩家用{game.hero or '未知英雄'}（{role}）。我方：{'、'.join([*game.allies, game.hero or ''])}。敌方：{'、'.join(game.enemies)}。"]
+    classed = lambda h: h + (f"（{'/'.join(H.classes(h))}）" if H.classes(h) else "")  # noqa: E731  the game's own list; a hero it does not have is named bare
+    lines = [f"对局：玩家用{game.hero or '未知英雄'}（{'，'.join([role, *H.classes(game.hero or '')[:1]])}）。我方：{'、'.join(map(classed, [*game.allies, game.hero or '']))}。敌方：{'、'.join(map(classed, game.enemies))}。"]
     named = now["s"].get("lane_names")  # the same all game: said once here, not on every row
     if named:
         river = {v["pit"]: k for k, v in (now["s"].get("river") or {}).items()}
@@ -562,7 +608,7 @@ def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, bri
         lines += [f"- {x}" for x in told.call.splitlines()]
     lately = [x for x in said if x.stage is None and g - MEMORY_S <= x.g < g][-MEMORY_N:]
     if lately:
-        lines += ["", "你之前的提醒："] + [f"- {clock(x.g)} {x.call}" for x in lately] + [f"（上一句是 {g - lately[-1].g:.0f} 秒前说的）", ""]
+        lines += ["", "你之前的提醒："] + [f"- {clock(x.g)} {x.call}" for x in lately] + [f"（上一句是 {g - lately[-1].g:.0f} 秒前说的" + (f"，不到 {QUIET_S:.0f} 秒：除非是立刻要做的事（urgency 为 now），这一次不要开口" if g - lately[-1].g < QUIET_S else "") + "）", ""]
     else:
         lines += ["", "你之前的提醒：最近两分钟没有。", ""]
     lines.append(f"游戏时间 {clock(game.states[first]['g'])} 到 {clock(g)} 每一秒的战局（{i - first + 1} 行，最后一行是现在）：")
@@ -705,6 +751,10 @@ class Coach:
             call = str(a.get("call") or "").strip()  # a model held to no schema may leave fields out when it has nothing to say
             fact = str(a.get("fact") or "").strip().rstrip("，,。.！!：:")
             speak = bool(a["speak"]) and bool(call)
+            whole = f"{fact}，{call}" if fact else call
+            near = now["s"].get("near_me") or {}
+            held = hold(now["g"], call, a.get("urgency") == "now", said, len(near.get("enemies") or []) > 1 + len(near.get("allies") or [])) if speak else ""
+            speak = speak and not held
             cited = _ids(a.get("cards") or [])  # a model held to no schema may leave the list out
             points = [(str(x.get("text") or "").strip(), _ids(x.get("cards") or [])) for x in (a.get("brief") or [] if stage else [])][:BRIEF_MAX]
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -719,14 +769,37 @@ class Coach:
             "cards": [K.shown(index[c]) for c in cited if c in index],
             "unknown_cards": [c for c in cited if c not in index],
         }
+        if held:
+            out |= {"held": held, "unsaid": whole}  # shown small on the page, so that what the coach kept to itself can be seen
         if speak:
-            said.append(Said(now["g"], f"{fact}，{call}" if fact else call))
+            said.append(Said(now["g"], whole, act=call, now=out["urgency"] == "now"))
         if stage:  # a point stands on a card of the guide, or it is not shown: the briefing is what the coaches taught
             kept = [{"text": text, "cards": [K.shown(index[c]) for c in ids if c in index]} for text, ids in points if text and any(c in index for c in ids)]
             out["brief"] = {"stage": stage.key, "name": stage.name, "points": kept, "dropped": sum(bool(text) for text, _ in points) - len(kept), "missing": str(a.get("missing") or "").strip()}
             if kept:
                 said.append(Said(now["g"], "\n".join(x["text"] for x in kept), stage.key))
         return out
+
+
+def alike(a: str, b: str) -> float:
+    """How much of the shorter call's wording the two share, by pairs of characters."""
+    pa, pb = ({s[i : i + 2] for i in range(len(s) - 1)} for s in (a, b))
+    return len(pa & pb) / max(1, min(len(pa), len(pb)))
+
+
+def hold(g: float, act: str, now: bool, said: list[Said], pressed: bool = False) -> str:
+    """Why a call the model made at game time `g` is not said, or "" when it is. `act` is its action, `now` whether it is for this instant, `pressed` whether the player is outnumbered where he stands.
+
+    "repeat": the action is worded like that of a call of the last `REPEAT_S`, whatever fact it is hung on this time.
+    "quiet": the last call is not `QUIET_S` old. One call for now breaks that silence; a second on its heels does
+    not, since a model that marks every call urgent would otherwise talk without a pause (deepseek-flash marked 8
+    of 10 so in a fight), unless he is outnumbered: that call is never kept back for being too soon (a run held
+    "一打三，退回中路塔下" for coming 5 s after another urgent call). The rules ask the model for all of this; this is
+    what holds when it does not listen."""
+    lately = [x for x in said if x.stage is None and 0 <= g - x.g < REPEAT_S]
+    if any(alike(x.act or x.call, act) >= ALIKE for x in lately):
+        return "repeat"
+    return "quiet" if lately and g - lately[-1].g < QUIET_S and not (now and (pressed or not lately[-1].now)) else ""
 
 
 def _ids(cards) -> list[str]:

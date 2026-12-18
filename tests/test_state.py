@@ -156,15 +156,19 @@ def test_the_two_are_marked_among_the_enemies_and_watched_with_the_walk_to_the_p
         s = fu.state(g + 20.0, clean(g + 20.0), None, {})
         if g < 33 + S.ROLES_LEAD_S - 1:
             assert "enemy_roles" not in s.derived  # counted from 0:33, when the first waves meet, and named once the fit leads by enough
+            early = s
+    guess = S.brief(early)  # until the lanes say, the two are who usually plays there by the game's own hero list, and marked as a guess
+    assert [(h["hero"], h["role"], h["role_by"]) for h in guess["enemies"] if "role" in h] == [("海月", "mid", "usual"), ("露娜", "jungle", "usual")]
+    assert [(h["hero"], h["role_by"]) for h in guess["watch"]] == [("露娜", "usual"), ("海月", "usual")]
     assert s.derived["enemy_roles"] == {"mid": "海月", "jungle": "露娜"} and fu.on_lane["海月"] == {"mid": 27} and fu.on_lane["露娜"] == {}
     b = S.brief(s)
     assert [(h["hero"], h.get("role")) for h in b["enemies"]] == [("海月", "mid"), ("亚连", None), ("孙尚香", None), ("盾山", None), ("露娜", "jungle")]
     walk = round(math.dist(S._along("mid", 0.3), S._along("mid", 0.5)) / S.WALK)
-    assert b["watch"] == [{"hero": "露娜", "role": "jungle", "pos": None}, {"hero": "海月", "role": "mid", "zone": "mid_lane", "walk_to_me_s": walk}]  # the jungler first; never seen, so no walk
+    assert b["watch"] == [{"hero": "露娜", "role": "jungle", "pos": None, "class": ["刺客", "法师"]}, {"hero": "海月", "role": "mid", "zone": "mid_lane", "class": ["法师"], "walk_to_me_s": walk}]  # the jungler first; never seen, so no walk. Read off the lanes now: no longer a guess
     for g in range(60, 75):  # the mid laner leaves the map: how long ago, and from where he could have walked
         fu.minimap(frame(g + 20.0, [put("self", "澜", "mid", 0.3)]))
         s = fu.state(g + 20.0, clean(g + 20.0), None, {})
-    assert S.brief(s)["watch"][1] == {"hero": "海月", "role": "mid", "zone": "mid_lane", "unseen_s": 15.0, "walk_to_me_s": walk}
+    assert S.brief(s)["watch"][1] == {"hero": "海月", "role": "mid", "zone": "mid_lane", "class": ["法师"], "unseen_s": 15.0, "walk_to_me_s": walk}
     late = fu.state(300.0, clean(300.0), None, {})
     assert late.derived["enemy_roles"] == {"mid": "海月", "jungle": "露娜"} and fu.counted < S.ROLES_UNTIL_S  # after the laning phase nothing more is counted: the two stay who they were
 
@@ -316,3 +320,24 @@ def test_a_state_holds_nothing_from_after_its_moment(tmp_path, monkeypatch):
     assert S.brief(long[-1])["towers_down"] == ["enemy_mid_1"] and S.brief(long[12])["last_minute"] == ["0:10 ally kill"]
     assert S.at(long, 25.0).video_time_s == 45.0
     assert (short[-1].derived["income"], long[-1].derived["income"]) == ({"earned": 370}, {"earned": 418})  # every reading up to the state's moment, and none after
+
+
+def test_a_fight_around_the_player_says_who_stands_before_him_who_is_nearest_and_who_is_out_of_sight():
+    put = lambda team, name, far: hero(team, name, S._along("mid", far)[0], 1 - S._along("mid", far)[1])  # noqa: E731
+    roster = {"ally": ["莱西奥", "瑶", "关羽"], "enemy": ["海月", "露娜", "亚连"], "me": "莱西奥"}
+
+    def around(*heroes) -> dict:
+        fu = S.Fuser("v", 1, roster, SITES, KINDS)
+        for t in range(100, 104):
+            fu.minimap(frame(float(t), [put("self", "莱西奥", 0.40), *heroes]))
+        return S.brief(fu.state(103.0, clean(103.0), None, {}))
+
+    b = around(put("ally", "瑶", 0.45), put("ally", "关羽", 0.36), put("enemy", "海月", 0.50), put("enemy", "露娜", 0.53))
+    f = b["fight"]
+    assert (f["allies"], f["enemies"]) == (3, 2)  # the player counted
+    assert f["front"] == [{"hero": "瑶", "class": ["辅助", "法师"]}]  # between him and them; the one behind him is not listed
+    assert [(x["hero"], x["walk_s"]) for x in f["enemies_near"]] == [("海月", round(math.dist(S._along("mid", 0.40), S._along("mid", 0.50)) / S.WALK)), ("露娜", round(math.dist(S._along("mid", 0.40), S._along("mid", 0.53)) / S.WALK))]  # the nearest first
+    assert f["enemies_near"][1]["class"] == ["刺客", "法师"] and f["unseen"] == [{"hero": "亚连", "class": ["战士", "坦克"]}]  # alive and never seen: he can come from any side
+    assert around(put("ally", "关羽", 0.36), put("ally", "瑶", 0.34), put("enemy", "海月", 0.50), put("enemy", "露娜", 0.53))["fight"]["front"] == []  # both behind him: he is the foremost
+    assert "fight" not in around(put("ally", "瑶", 0.45), put("enemy", "海月", 0.50), put("enemy", "露娜", 0.53))  # two against two is a lane, not a team fight
+    assert "fight" not in around(put("ally", "瑶", 0.45), put("ally", "关羽", 0.36), put("enemy", "海月", 0.50), put("enemy", "露娜", 0.95))  # the second enemy is across the map

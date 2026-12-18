@@ -44,6 +44,7 @@ import statistics
 from collections import Counter, deque
 from pathlib import Path
 
+from . import heroes as H
 from . import library
 from .schema.state import (
     Camp,
@@ -98,6 +99,9 @@ ROLES_LEAD_S = 10  # a role is named when the best fit explains this many more s
 WALK = 0.04  # fractions of the minimap a hero walks in a second (the player's median while moving, three games: 0.039 to 0.041)
 AROUND = 0.15  # a hero this close to the player is with him, or on him
 AT_SOURCE = 0.12  # a hero this close to a camp or a wave is at it
+FIGHT = 0.2  # heroes this close to the player are in the fight he is in: wider than AROUND, because where to stand is settled before the two sides meet
+FIGHT_SIDE, FIGHT_ALL = 2, 5  # ...and it is a team fight from two a side and five heroes in all, the player counted: a lane's two against two is not one. Four games: such moments are 6% to 18% of a game in 11 to 23 spells, and 14 to 24 of a game's 32 to 48 kills (which are anywhere on the map) came within 10 s after one
+AHEAD = 0.02  # an ally this much nearer the enemies than the player stands before him: under it, the minimap cannot tell
 FARM_N = 6  # sources of gold listed for the player, soonest first
 GOLD_STEP = 800  # unspent gold rising by more than this between two readings is a misread coming or going, not income (the most real income in one step, in three games: 420; one misread: 88 618)
 GOLD_AWAY = 30  # ...and by this much more for each second the reading was away
@@ -848,12 +852,19 @@ def brief(s: GameState) -> dict:
 
     back_for = s.derived.get("back_for_s") or {}
     died = s.derived.get("died") or {}
-    role = {hero: r for r, hero in (s.derived.get("enemy_roles") or {}).items()}
+    role = {hero: r for r, hero in (s.derived.get("enemy_roles") or {}).items()}  # read: who was seen holding which lane
+    guessed = set()  # ...and until that is clear, who usually plays there by the game's own hero list: there from the first second
+    for r, name in H.usual(tuple(h.hero for h in s.heroes if h.team is Team.ENEMY)).items():
+        if r not in role.values() and name not in role:
+            role[name] = r
+            guessed.add(name)
 
     def hero(h: HeroState) -> dict:
         d: dict = {"hero": h.hero}
         if h.team is Team.ENEMY and h.hero in role:
             d["role"] = role[h.hero]
+            if h.hero in guessed:
+                d["role_by"] = "usual"
         if str(h.slot) in died:
             d["died"] = died[str(h.slot)]
         if h.alive.v is False and not h.is_self:  # dead: where he was last seen no longer says anything
@@ -929,9 +940,23 @@ def brief(s: GameState) -> dict:
 
         if me.alive.v is not False and me.pos.age_s <= FRESH_S:
             out["near_me"] = {"allies": at(mine, Team.ALLY, AROUND), "enemies": at(mine, Team.ENEMY, AROUND)}
+        if "near_me" in out:
+            friends, foes = ([(h, where) for h, where in others if h.team is team and math.dist(where, mine) <= FIGHT] for team in (Team.ALLY, Team.ENEMY))
+            if min(len(friends) + 1, len(foes)) >= FIGHT_SIDE and len(friends) + 1 + len(foes) >= FIGHT_ALL:
+                centre = tuple(statistics.fmean(where[k] for _, where in foes) for k in (0, 1))  # where the enemies stand, taken together
+                who = lambda h: {"hero": h.hero} | ({"class": H.classes(h.hero)} if H.classes(h.hero) else {})  # noqa: E731
+                out["fight"] = {
+                    "allies": len(friends) + 1,
+                    "enemies": len(foes),
+                    "front": [who(h) for h, where in sorted(friends, key=lambda x: math.dist(x[1], centre)) if math.dist(where, centre) < math.dist(mine, centre) - AHEAD],  # the allies between him and them, the foremost first; none, and he is the foremost himself
+                    "enemies_near": [who(h) | {"walk_s": round(math.dist(where, mine) / WALK)} for h, where in sorted(foes, key=lambda x: math.dist(x[1], mine))],  # the nearest to him first
+                    "unseen": [who(h) | ({"unseen_s": h.pos.age_s} if h.pos.v else {}) for h in s.heroes if h.team is Team.ENEMY and h.alive.v is not False and not (h.pos.v and h.pos.age_s <= 5)],  # alive and out of sight: they can come from any side
+                }
         watch = []
         for h in sorted((h for h in s.heroes if h.team is Team.ENEMY and h.hero in role), key=lambda h: role[h.hero]):  # the jungler first
             d = {k: v for k, v in hero(h).items() if k != "pos" or v is None}
+            if H.classes(h.hero):
+                d["class"] = H.classes(h.hero)  # the game's own list: a 刺客 is the one who comes for the back line
             if me.alive.v is not False and h.alive.v is not False and h.pos.v and str(h.slot) not in back_for:
                 d["walk_to_me_s"] = round(math.dist(mine, (h.pos.v.x, h.pos.v.y)) / WALK)  # from where he was last seen
             watch.append(d)

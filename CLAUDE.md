@@ -28,7 +28,13 @@ order and which parts exist.
   game plays, its state goes by, and every few seconds the model is asked for a
   call with the state of every second since it last asked, and nothing later.
   A call is an action, with the fact that set it off: a fact alone is not
-  said. As each stage of the game begins the coach also writes a briefing of
+  said. The one exception is the page's own 报点: where the enemy's jungler
+  and mid laner are, said by the page the second it changes, at the player's
+  request and with no model asked. A call the model makes too soon after the
+  last one, or worded like a recent one, is shown small and not said
+  (`agent.hold`); an urgent one while he is outnumbered always is. A call
+  starts from where the player stands now (`me.zone`, `farm`), not from the
+  lane his role began on. As each stage of the game begins the coach also writes a briefing of
   how the player's hero and role play it; a point of it that rests on no card
   is dropped. What the coach knows of a hero comes from the cards only.
   A mode (`coach.agent.MODES`) is what the player wants out of the game: the
@@ -58,6 +64,11 @@ order and which parts exist.
   down. A call that names where an enemy is still carries an action.
   The page says a call aloud when 语音 is ticked (`coach.voice`): the line in
   large type only, its explanation when 读解释 is ticked, never a briefing.
+  A main line that has begun is said to its end: what comes meanwhile waits
+  for it, the newest only, and is dropped if it has waited too long. Anything
+  new cuts into an explanation; only the enemy's jungler or mid laner coming
+  near cuts into a main line. A change to this is run through the page's own
+  code with the sound stubbed out before it is kept.
   The voice is a model on this machine (`tools/qwen_voice.py`, Qwen3-TTS
   through MLX, a program of its own with its own dependencies; `uv run hok
   voice`, or the page's 本地语音 button, which starts and stops it). It speaks
@@ -145,11 +156,16 @@ order and which parts exist.
   (`state.Income`), fed every HUD reading. A rise too large for one step is a
   misread coming or going and is not income. The check is the end screen's
   figure for the player.
-- What a state works out for the coach (`farm`, `near_me`, `wave`,
+- What a state works out for the coach (`farm`, `near_me`, `fight`, `wave`,
   `camps_back_est_s`, `watch`, in `state.brief`) uses constants measured in
   the sample games, at the top of `state.py`. Which enemy is the mid laner
   and which the jungler is worked out too (`state._roles`, from who is seen
-  holding which lane until 4:00) and is named only when the fit is clear. A
+  holding which lane until 4:00) and is named only when the fit is clear.
+  Until then the two are guessed from the lanes each hero is usually played
+  on and marked `role_by: usual` (`hok.heroes`). A hero's class and usual
+  lanes are columns of `kb/heroes.csv`, filled from the game's official hero
+  list by `tools/official_heroes.py`, never from memory; a hero the list
+  does not have, or one played in several kits, is unknown. A
   camp's return is reckoned only for the player's side: scored against the
   returns the reader saw, the enemy's were right less than half the time.
 - A tower's minimap icon is its health bar: it empties from the top as the

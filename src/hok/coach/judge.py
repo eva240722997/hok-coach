@@ -13,6 +13,7 @@ A run asks the model once for every step: each question is paid for.
 
 from __future__ import annotations
 
+import re
 import json
 import math
 from collections.abc import Iterator
@@ -28,11 +29,13 @@ STEPS_S = (5, 10, 15, 20)  # where he was, this long after it
 AT_CAMP = 0.10  # a camp that went while he stood this near was taken by him
 DIED_S = 10.0  # a death this soon after a question is one the coach could have warned of
 AWAY = ("撤", "退", "别追", "不要追", "别打", "回自家", "回头", "回去")  # a call with one of these sends the player away from where he is
-ALIKE = 0.6  # two calls that share this much of the shorter one's wording say the same thing
 ERRORS = 3  # a run stops after this many failed questions in a row
 HOPELESS = ("credits", "auth")  # and at the first of these: asking again changes nothing
-KEPT = ("speak", "fact", "call", "read", "urgency", "error", "message", "latency_s", "cost_usd", "usage")
-COUNTS = ("asks", "calls", "away_even", "then_kill", "warned", "died_unwarned", "repeats")
+KEPT = ("speak", "fact", "call", "read", "urgency", "held", "unsaid", "error", "message", "latency_s", "cost_usd", "usage")
+COUNTS = ("asks", "calls", "held", "wave", "to_lane", "away_even", "then_kill", "warned", "died_unwarned", "repeats")
+WAVE = ("兵", "清线", "吃线", "接线", "收线", "中线")  # a call with one of these speaks of the wave
+PLACED = re.compile(r"身后|后面|身边|那边靠")  # ...unless it says where to stand in the fight: "退到关羽身后" is not leaving
+TO_LANE = re.compile(r"回(到|去)?(发育路|对抗路|中路|上路|下路|线上|自己的线|中线)")  # ...and one worded so sends him back to a lane
 
 
 def store(tag: str) -> str:
@@ -113,12 +116,6 @@ def line(row: dict) -> str:
     return f"{row['clock']} [{row['zone'] or '?'}] {said}  | then {' > '.join(a['zones'])} | {took} | +{a['gold']} gold in {AFTER_S:.0f} s"
 
 
-def alike(a: str, b: str) -> float:
-    """How much of the shorter call's wording the two share, by pairs of characters."""
-    pa, pb = ({s[i : i + 2] for i in range(len(s) - 1)} for s in (a, b))
-    return len(pa & pb) / max(1, min(len(pa), len(pb)))
-
-
 def tally(rows: list[dict]) -> dict:
     """The judge's counts of one run of one game.
 
@@ -127,7 +124,10 @@ def tally(rows: list[dict]) -> dict:
     after which he, having stayed, made a kill within the half minute. `warned`: calls that
     sent him away when he was outnumbered. `died_unwarned`: deaths within `DIED_S` of a
     question when neither it nor the one before sent him away. `repeats`: calls worded
-    like the call before. A question the model did not answer is not counted.
+    like the call before. `held`: calls the model made that were not said, being too soon
+    after the last or worded like a recent one. `wave`: calls that speak of the wave;
+    `to_lane`: calls that send him back to a lane. A question the model did not answer is
+    not counted.
     """
     n: dict = dict.fromkeys(COUNTS, 0) | {"cost_usd": 0.0}
     last, last_away = "", False
@@ -141,10 +141,14 @@ def tally(rows: list[dict]) -> dict:
         mine, theirs = 1 + len(near.get("allies") or []), len(near.get("enemies") or [])
         took = r["after"]["took"]
         call = (o.get("call") or "") if o.get("speak") else ""
-        away = any(w in call for w in AWAY)
+        away = any(w in call for w in AWAY) and not PLACED.search(call)
+        n["held"] += bool(o.get("held"))
         if call:
             n["calls"] += 1
-            n["repeats"] += bool(last) and alike(last, call) >= ALIKE
+            said = f"{o.get('fact') or ''}，{call}"
+            n["wave"] += any(w in said for w in WAVE)
+            n["to_lane"] += bool(TO_LANE.search(said))
+            n["repeats"] += bool(last) and A.alike(last, call) >= A.ALIKE
             if away and theirs and mine >= theirs:
                 n["away_even"] += 1
                 n["then_kill"] += any(x["what"] == "kill" for x in took)
@@ -162,6 +166,6 @@ def total(tallies: list[dict]) -> dict:
 
 def summary(n: dict) -> str:
     return (
-        f"{n['calls']} calls in {n['asks']} questions (${n['cost_usd']:.2f}); sent away from enemies beside him when not outnumbered: {n['away_even']}"
+        f"{n['calls']} calls in {n['asks']} questions (${n['cost_usd']:.2f}), {n['held']} more held back; of the wave: {n['wave']}; back to a lane: {n['to_lane']}; sent away from enemies beside him when not outnumbered: {n['away_even']}"
         f" (he stayed and made a kill: {n['then_kill']}); sent away when outnumbered: {n['warned']}; died within {DIED_S:.0f} s unwarned: {n['died_unwarned']}; calls repeating the one before: {n['repeats']}"
     )

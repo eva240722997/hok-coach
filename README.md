@@ -217,6 +217,10 @@ player's word:
 - `wave`: the minion clock. A wave leaves each base at 0:15 and every 33 s,
   and is at the middle of its lane 18 s later.
 - `near_me`: the teammates and enemies within a fight's reach of the player.
+- `fight`, when at least two of each side and five heroes in all stand around
+  him: how many against how many, which teammates stand between him and the
+  enemies, the enemies nearest first with their class and the seconds to
+  reach him, and the enemies alive and out of sight.
 - `farm`: the sources of gold he could be at soonest (camps, buffs, the waves
   whose place is known), each with the walk to it, the wait for it and who
   stands at it.
@@ -226,7 +230,11 @@ player's word:
   which the jungler, from who was seen holding which lane in the first four
   minutes (right in four games of four, named between 0:45 and 2:13), and
   where the two are now: the place, the seconds off the map, the walk from
-  there to the player. The page shows it above the calls every second.
+  there to the player, and the hero's class. Until the lanes say, the two
+  are guessed from the lanes each hero is usually played on by the game's
+  own hero list and marked as a guess (right for all eight in those four
+  games, from the first second). The page shows it above the calls every
+  second.
 
 ## The coach, on a recorded game
 
@@ -309,13 +317,22 @@ jungler's, so a player in another role is sent to small camps only and is
 shown no buff among his sources of gold before 6:30; where the enemy's mid
 laner and jungler are comes before everything but a call to run; and a step
 into the enemy's jungle is called only when the time, the teammates and the
-enemies all allow it.
+enemies all allow it. A call starts from where the player stands now, not
+from the lane his role began on; the wave is spoken of seldom; and when a
+team fight gathers around him the call is where to stand, from who is before
+him, who is nearest and who is out of sight. A call the model makes within
+12 s of the last, or worded like one of the last half minute, is shown small
+and not said.
 
 The page can say a call aloud. 语音 turns the voice on and off, 读解释 adds the
 explanation printed under the call, and 声音 chooses the voice. What is said
 is the line in large type, the fact and the action; a stage's briefing is never
-read out. A new call cuts off whatever is still being said, and the game's own
-sound is turned down while the coach talks.
+read out. A main line that has begun is said to its end: a call that comes
+meanwhile waits for it, and an explanation gives way to anything new. 报点
+adds a line the page makes itself, with no model asked: where the enemy's
+jungler and mid laner are, the second one of them shows on another side of
+the map, comes near (this alone cuts into a sentence), goes missing or dies.
+The game's own sound is turned down while the coach talks.
 
 The voice is a model on this machine, Qwen3-TTS 1.7B Base through MLX, and
 costs nothing. The page's 本地语音 button starts and stops it (the first start

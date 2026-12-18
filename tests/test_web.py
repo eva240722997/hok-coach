@@ -177,7 +177,11 @@ def test_the_page_gets_a_call_as_sound_and_reads_only_the_main_line_unless_asked
     page = client.get("/").text
     assert 'id="speakOn"' in page and 'id="speakRead"' in page and 'id="voice"' in page and 'id="voiceGo"' in page and 'id="watch"' in page
     assert '$("speakRead").checked && r.read ? [r.read] : []' in page  # the explanation is said only when its box is ticked
-    assert "brief" not in page[page.index("async function say(") : page.index("async function say(") + 900]  # a stage's briefing is never read out
+    voice = page[page.index("async function run(") : page.index("function mapSide(")]
+    assert "brief" not in voice  # a stage's briefing is never read out
+    assert "if (speech.busy && !speech.tail && !urgent)" in voice  # the main line of a call is said to its end: what comes meanwhile waits, and only the enemy coming near cuts in
+    assert "say([sp.text], { urgent: sp.now, spot: true })" in page
+    assert 'id="speakSpot" checked' in page and "function spotLine(x)" in page  # where the enemy's jungler and mid laner are is said by the page itself, and can be switched off
 
 
 def test_the_pages_button_starts_and_stops_the_voice_model_and_another_sites_page_cannot():

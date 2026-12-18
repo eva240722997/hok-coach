@@ -542,6 +542,29 @@ measured in the three sample games and not yet in a season file):
   was run through the readers for this and none of its check sheets was
   looked at. Not covered: a side that swaps lanes, and a game joined after
   4:00, where nobody is named;
+- until the lanes say, a guess at the same two from the first second
+  (`hok.heroes.usual`, added in `brief` and marked `role_by: usual`). The
+  game's official hero list (pvp.qq.com's `herolist.json`, read 2026-12-17)
+  gives each hero a class and the lanes he is usually played on, the main
+  one first; `tools/official_heroes.py` writes them into `kb/heroes.csv`
+  (140 of its 148 heroes are on the page). The five places of a side are
+  shared out among its five heroes every way there is, a way costing each
+  hero the position of that place in his own list, and a role is named only
+  when every cheapest way gives it to the same hero. In the four games it
+  named both for each from the first state (0:00 to 0:04) and all eight were
+  the ones the lanes later showed. It is a guess: a side with two junglers,
+  or a hero played off his usual lane, names nobody or the wrong one until
+  the sightings replace it. A hero played in several kits (元流之子) is known
+  only by what all his kits share, which is nothing;
+- `fight`, when heroes gather around the player: at least two of each side
+  and five in all within 0.2 of the map of him, himself counted (a lane's two
+  against two is not one). It gives how many against how many, the teammates
+  who stand nearer the enemies than he does (the foremost first; none, and he
+  is the foremost), the enemies nearest first with their class and the walk
+  to him, and the enemies alive and out of sight. In the four games such
+  moments are 6% to 18% of a game in 11 to 23 spells, and 14 to 24 of a
+  game's 32 to 48 kills came within 10 s after one. Nothing in it is checked
+  against hand-labelled fights;
 - `watch`: the two of them as the enemies' own entries have them, and for one
   who is alive and has been seen, the walk from where he was last seen to the
   player. One unseen for longer than that walk has had time to arrive.
@@ -934,7 +957,8 @@ had just made, and each is a rule of the game that no reader gives the coach:
   `watch` says of each where he is, for how long he has been off the map and
   how long the walk from there to the player takes; the page shows the same
   two lines above the calls every second, with no model asked. The call still
-  carries an action: the place is the `fact`.
+  carries an action: the place is the `fact`. The place alone is said by the
+  page itself since the feedback below.
 - "进对面野要看当前时间 队友状态 位置 对方位置 状态 等等": a step into the enemy's
   jungle is called only when the time, the player's role, the teammates (alive,
   beside him, on which side of the map) and the enemies (at the place, last
@@ -962,6 +986,62 @@ the coach called for the enemy's red buff as their jungler showed on the far
 lane, and the player took it two seconds later), any of the four on the GPT
 model, and a game the rules were not written beside.
 
+Five points from the player after a game with the voice on (2026-12-17):
+
+1. "总是说兵线在哪 太频繁了". The wave clock is for reckoning, not for saying:
+   a rule section, and one mention a wave at most.
+2. "总是头一句没说完 又继续说下一句 被覆盖了". The voice no longer cuts a main
+   line (below), and a call is held back when it comes too soon: the model's
+   answer is taken, shown small on the page and not said, when the last call
+   is not 12 s old (`agent.QUIET_S`) or when its action is worded like one of
+   the last half minute (`agent.hold`). One urgent call breaks the silence, a
+   second on its heels does not, unless the player is outnumbered where he
+   stands. The rules ask the model for the same pace; before this,
+   `deepseek-flash` spoke at 33 of 33 questions asked 5 s apart.
+3. "请focus on 当前位置的情况 ... 你应该帮我时刻提出最优解决策 来达到发育最大化".
+   A call starts from `me.zone` and `farm`, which is already ordered from
+   where he stands: the nearest unclaimed source is what he is at, and he is
+   not sent back to the lane his role began on unless that wave is the
+   soonest thing he can reach.
+4. "团战时提醒我们展位 但要根据敌我英雄位置状态来说". `fight` (P4) and a rule
+   section: where to stand comes from the cards on fights and positioning,
+   brought down to the heroes and places of the moment.
+5. "时刻提醒我对方打野中路位置 特别是对面是刺客冲脸那种". The two are named
+   from the first second (the guess from usual lanes, P4), `watch` carries
+   each one's class, and the page says where they are itself (报点): the
+   second one of them shows on another side of the map, comes within 6 s of
+   walking (9 s for a hero whose class has 刺客; this one is said at once,
+   over a sentence), goes missing (the mid laner, after 10 s), or dies. The
+   same hero is not spoken of twice within 10 s. On the four games that is
+   3.5 to 4.9 lines a minute, a third of them a coming-near. These are
+   choices of what is worth hearing, set by running the games through the
+   page's code; the player has not yet heard them in a game.
+
+Judged in 极速刷钱 with `deepseek-flash` (about $0.12 in all). The first two
+stretches were read while the rules were written and are spent; the last two
+rows are other games, scored once, with the old rules run on the same seconds
+from the commit before:
+
+| Stretch | Rules | Said, of questions | Held back | Of the wave | Back to a lane | Worded like the call before |
+|---|---|---|---|---|---|---|
+| 莱西奥 9:20 to 10:40 | old | 17 of 17 | | 10 | 3 | 0 |
+| | new | 8 of 17 | 4 | 2 | 1 | 0 |
+| 莱西奥 5:05 to 6:20 | old | 16 of 16 | | 12 | 5 | 1 |
+| | new | 10 of 16 | 2 | 4 | 0 | 0 |
+| 影 6:00 to 7:15 and 李白 8:00 to 9:15 (not looked at before) | old | 30 of 32 | | 4 | 0 | 4 |
+| | new | 13 of 32 | 10 | 1 | 0 | 0 |
+
+In the 莱西奥 stretches the new rules gave six calls of where to stand ("站到
+关羽身后输出", "退到元流之子身后"); five of them named the same teammate within
+a minute, which is why a repeat is now judged by the action alone. In the
+fresh stretches no fight gathered, so the positioning rule is not judged on
+seconds it was not written beside. One call there was held that should not
+have been ("一打三，退回中路塔下", 5 s after another urgent call): the
+exception for an outnumbered player was added after it and has not been run
+again. Not judged: whether a call that starts from where he stands is the
+best one for his gold, which needs the half minute after each call compared
+across many more of them than these.
+
 The coach's voice (2026-12-17, at the user's request: "it only speak up for the
 main messaging", with an option to read out the explanation, and a switch to
 turn it on and off). The page says a call as it shows it:
@@ -970,9 +1050,19 @@ turn it on and off). The page says a call as it shows it:
   explanation under it, is said after it only when 读解释 is ticked. A stage's
   briefing is never read out: six points take longer to say than the stage
   takes to begin.
-- A new call cuts off whatever is still being said, the explanation of the
-  last call included: advice for a moment that has passed is noise. Pausing or
-  seeking the video, and unticking 语音, stop it at once.
+- A main line that has begun is said to its end. At first a new call cut off
+  whatever was being said; with a call every 5 s that left most sentences
+  half said (the player: "总是头一句没说完 又继续说下一句 被覆盖了"). Now a
+  call that comes meanwhile waits, the newest call and the newest 报点 only,
+  and is dropped if the voice is not free within 6 s. An explanation is the
+  lesser thing: it is left out when something waited through the main line,
+  and anything new cuts into it. One thing cuts into a main line: the enemy's
+  jungler or mid laner coming near. Pausing or seeking the video, and
+  unticking 语音, stop everything at once. Checked by running the page's own
+  code with the sound stubbed out through eight situations (a call arriving
+  mid-sentence, two arriving, one during an explanation, a 报点 and a call
+  both waiting, the enemy coming near, a wait too long, silencing); not yet
+  by ear in a game.
 - The game's own sound is turned down to three tenths while the coach talks
   and given back afterwards.
 - The voice is a model on this machine (2026-12-17, the user: "change the

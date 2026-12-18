@@ -57,6 +57,7 @@ def test_a_run_asks_every_step_and_the_judge_counts_the_calls_that_would_have_co
     assert (n["asks"], n["calls"], n["cost_usd"]) == (9, 6, 0.09)
     assert (n["away_even"], n["then_kill"]) == (4, 3)  # 0:20 and 0:30 at one against one, 0:40 and 1:00 at two against one; his kill at 0:48 is within 30 s of the first three
     assert n["repeats"] == 1 and n["warned"] == 0  # 0:30 says 0:20 again
+    assert (n["wave"], n["to_lane"], n["held"]) == (0, 0, 0)
     assert n["died_unwarned"] == 1  # he died 8 s after 1:20, and neither that question nor the one before sent him away
     assert J.total([n, n])["away_even"] == 8 and "sent away from enemies beside him when not outnumbered: 4 (he stayed and made a kill: 3)" in J.summary(n)
 
@@ -71,3 +72,15 @@ def test_a_run_stops_after_three_failed_questions_and_they_are_not_counted():
             return {"error": "credits", "message": "余额用完了"}
 
     assert len(list(J.run(record(), 10.0, 90.0, 10.0, A.MODES["gold"], Broke()))) == 1  # no credit: asking again changes nothing
+
+
+def test_the_judge_counts_calls_of_the_wave_calls_back_to_a_lane_and_calls_held_back():
+    rows = [
+        {"out": {"speak": True, "fact": "下一波兵 10 秒后到", "call": "回发育路清线", "cost_usd": 0.0}, "near": {}, "after": {"took": []}},
+        {"out": {"speak": True, "fact": "三打三", "call": "退到关羽身后输出", "cost_usd": 0.0}, "near": {"allies": ["关羽", "瑶"], "enemies": ["李信", "海月", "露娜"]}, "after": {"took": []}},
+        {"out": {"speak": False, "fact": "", "call": "", "held": "quiet", "unsaid": "清完中线去河道", "cost_usd": 0.0}, "near": {}, "after": {"took": []}},
+    ]
+    n = J.tally(rows)
+    assert (n["asks"], n["calls"], n["wave"], n["to_lane"], n["held"]) == (3, 2, 1, 1, 1)  # what was held back is not counted as said
+    assert n["away_even"] == 0  # a place to stand in the fight is not a call to leave it
+    assert "2 calls in 3 questions ($0.00), 1 more held back; of the wave: 1; back to a lane: 1;" in J.summary(n)

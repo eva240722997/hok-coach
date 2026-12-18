@@ -135,6 +135,7 @@
   <label><input type="checkbox" id="coachOn" checked> 教练</label>
   <label title="语音开关：把每句提醒读出来，只读大字那一句。关掉时正在读的那句立刻停下"><input type="checkbox" id="speakOn"> 语音</label>
   <label title="大字那一句读完，接着把下面小字的解释也读出来"><input type="checkbox" id="speakRead"> 读解释</label>
+  <label title="对面打野和中路的位置一变就报：露头、换边、不见了、阵亡、靠近你。不经过模型，不花钱。靠近你的时候会打断正在读的话"><input type="checkbox" id="speakSpot" checked> 报点</label>
   <label title="用哪个声音读。本机的语音模型和浏览器语音不花钱，ElevenLabs 按字数收费">声音 <select id="voice"><option value="browser">浏览器语音</option></select></label>
   <button id="voiceGo" class="small" title="这台电脑上的语音模型（Qwen3-TTS）：点一下启动，再点一下停止并把内存让出来">本地语音：没开</button>
   <a href="/voice" class="more" title="添加、试听、删除教练的声音（只能在运行教练的这台电脑上）">声音管理</a>
@@ -182,7 +183,10 @@ const MAX_ROWS = 400;
 const st = { status: null, videos: [], game: null, times: [], idx: -1, lastTick: null, lastAsk: null, busy: false, session: "", last: null,
              stats: { calls: 0, quiet: 0, skipped: 0, latency: 0, answered: 0, cost: 0, read: 0, fresh: 0, voice: 0 }, voice: null, voiceWant: null, voiceWait: false, voiceTick: 0 };
 const live = { info: { ok: false, devices: [], here: false, session: null }, on: null, lock: null, told: null };  // what the server says of devices; the device chosen in the menu ({ serial, game, status, busy, acting, shot }); the screen's wake lock; the recording already reported
-const speech = { token: 0, stop: null, saved: null, told: "" };  // what is being said now, the game's own volume while it is turned down, and the last trouble that was reported
+const speech = { token: 0, stop: null, saved: null, told: "", busy: false, tail: false, spot: null, call: null };  // what is being said now (tail: it is an explanation), the game's own volume while it is turned down, the last trouble that was reported, and the 报点 and the call that wait for the voice
+const WAIT_S = 6;  // a call that has waited this long for the voice is not said: its moment has passed
+const SPOT = { gone_s: 10, near_s: 6, dive_s: 9, far_s: 4, again_s: 10, gone_again_s: 25, near_again_s: 15, back_s: 8 };  // 报点. A mid laner unseen for gone_s is "不见了". Within near_s seconds' walk of the player is "靠近", a 刺客 from dive_s; once near, he has to be far_s further before he counts as gone away. One hero is not spoken of twice within again_s ("不见了" within gone_again_s, "靠近" within near_again_s), and showing again on the same side is news only after back_s out of sight. These are choices about what is worth hearing, set by running four recorded games through it, not readings of the game
+const spots = {};  // hero -> what was last said of him
 const video = $("player");
 
 function hl(json) {
@@ -206,15 +210,22 @@ function pretty(v, pad = "") {  // indented, with a list of plain values kept on
 
 function notice(html) { $("notice").hidden = !html; $("notice").innerHTML = html || ""; }
 
-// The coach's voice. A new call cuts off whatever is still being said: advice for a moment that has passed is noise.
+// The coach's voice. The main line of a call is said to its end (the player: "总是头一句没说完又继续说下一句"): what
+// comes meanwhile waits for it, the newest call and the newest 报点 only, and is dropped if the voice is not free
+// within WAIT_S. An explanation is the lesser thing: whatever comes cuts into it. One thing cuts into a main line:
+// the enemy's jungler or mid laner coming near.
 function duck(on) {  // the game's own sound steps back while the coach talks
   if (on && speech.saved === null) { speech.saved = video.volume; video.volume = speech.saved * 0.3; }
   else if (!on && speech.saved !== null) { video.volume = speech.saved; speech.saved = null; }
 }
-function hush() {
+function cutOff() {  // what is being said stops; what waits still waits
   speech.token++;
   if (speech.stop) { const stop = speech.stop; speech.stop = null; stop(); }
   if ("speechSynthesis" in window) speechSynthesis.cancel();
+}
+function hush() {  // everything stops, and nothing waits
+  cutOff();
+  speech.busy = speech.tail = false; speech.spot = speech.call = null;
   duck(false);
 }
 function voiceTrouble(message) {  // said once, not at every call
@@ -249,19 +260,80 @@ function byBrowser(text) {
     speechSynthesis.speak(u);
   });
 }
-async function say(texts) {
-  hush();
-  const mine = speech.token;
+async function run(texts, lead) {  // says these one after another: the first `lead` are main lines, the rest the explanation, which is left out when something waits
+  cutOff();
+  const mine = speech.token, waits = () => speech.spot || speech.call;
+  speech.busy = true; speech.tail = false;
   duck(true);
   let next = clip(texts[0]);
   for (let k = 0; k < texts.length; k++) {
     const url = await next;
-    if (mine !== speech.token) { if (url) URL.revokeObjectURL(url); return; }  // something newer is being said
-    next = k + 1 < texts.length ? clip(texts[k + 1]) : null;  // the sentence after this one is asked for as this one starts: ready when it ends, and not paid for when the call is cut off before it is said
+    if (mine !== speech.token) { if (url) URL.revokeObjectURL(url); return; }  // cut off
+    if (k >= lead && waits()) { if (url) URL.revokeObjectURL(url); break; }
+    next = k + 1 < texts.length && !(k + 1 >= lead && waits()) ? clip(texts[k + 1]) : null;  // the sentence after this one is asked for as this one starts: ready when it ends, and not paid for when it will not be said
+    speech.tail = k >= lead;
     await (url ? playClip(url) : byBrowser(texts[k]));
     if (mine !== speech.token) { if (next) next.then(u => u && URL.revokeObjectURL(u)); return; }
   }
+  if (next) next.then(u => u && URL.revokeObjectURL(u));
+  speech.busy = speech.tail = false;
   duck(false);
+  const fresh = w => (w && performance.now() - w.at <= WAIT_S * 1000 ? w : null), a = fresh(speech.spot), b = fresh(speech.call);
+  speech.spot = speech.call = null;
+  if (a || b) run([...(a ? a.texts : []), ...(b ? b.texts : [])], (a ? a.texts.length : 0) + (b ? 1 : 0));  // the 报点 first, then the call
+}
+function say(texts, { urgent = false, spot = false } = {}) {  // texts: the main line, then its explanation if it is to be read
+  if (speech.busy && !speech.tail && !urgent) { speech[spot ? "spot" : "call"] = { texts, at: performance.now() }; return; }  // a main line is being said: wait for it
+  run(texts, spot ? texts.length : 1);
+}
+
+// 报点. Where the enemy's jungler and mid laner are, said by the page itself the second it changes: the player asked to
+// be told at all times, most of all of a 刺客 ("时刻提醒我对方打野中路位置 特别是对面是刺客冲脸那种"). It is read off
+// the state's watch list, no model is asked, and it is the one thing said that is a fact without an action.
+function mapSide(pos) { const d = pos[1] - pos[0]; return d > 0.15 ? "top" : d < -0.15 ? "bot" : "mid"; }  // the player's base is at the map's origin: the top lane's half, the bottom lane's, or the middle
+function spotLine(x) {  // what there is to tell at this state: { text, now }, or null
+  const s = x.s, at = Object.fromEntries((s.enemies || []).map(h => [h.hero, h.pos])), mine = s.me && s.me.pos ? mapSide(s.me.pos) : null, out = [];
+  let now = false;
+  for (const h of s.watch || []) {
+    const who = (h.role === "jungle" ? "打野" : "中路") + h.hero, was = spots[h.hero] || (spots[h.hero] = {});
+    const since = g => (g !== undefined && x.g >= g ? x.g - g : Infinity);
+    let key, text, near = false, wait = SPOT.again_s, back = false;
+    if (h.dead) { key = "dead"; text = who + "阵亡"; wait = 0; }
+    else if (h.revived_s !== undefined || h.pos === null) continue;  // back at his base, or not seen yet this game: nothing to tell
+    else if (h.unseen_s !== undefined) {
+      if (h.role !== "mid" || h.unseen_s < SPOT.gone_s || was.key === undefined || was.key === "dead") continue;  // a jungler out of sight is the usual thing; a mid laner who has left his lane is the one to tell of
+      key = "gone"; text = who + "不见了"; wait = SPOT.gone_again_s;
+    } else {
+      const where = at[h.hero] ? mapSide(at[h.hero]) : "mid", w = h.walk_to_me_s, reach = (h.class || []).includes("刺客") ? SPOT.dive_s : SPOT.near_s;
+      back = since(was.seen) >= SPOT.back_s;  // he shows again after a while out of sight
+      was.seen = x.g;
+      const opposite = h.role === "mid" && where === "mid" && mine === "mid";  // the player's own lane opponent, in lane: near all game long, and not news
+      near = !opposite && w !== undefined && (w <= reach || (was.near && w <= reach + SPOT.far_s));
+      if (!near) {
+        was.near = false;
+        if (/_base$/.test(h.zone || "")) continue;
+        if (h.role === "mid" && where === "mid") { was.key = "home"; continue; }  // in his lane: taken in, not said
+      }
+      key = near ? "near" : "at:" + where;
+      text = near ? `${who}靠近，${placeName(h.zone, s.lane_names)}，离你 ${w} 秒` : `${who}在${placeName(h.zone, s.lane_names)}`;
+      if (near) wait = since(was.neared) < SPOT.near_again_s ? Infinity : 0;  // coming near is said at once, whatever was said of him a moment ago, but not over and over
+    }
+    if (was.key === key && !(back && !near)) continue;
+    if (since(was.g) < wait) continue;  // just spoken of: said in a moment, if it still holds
+    Object.assign(was, { key, g: x.g, near }, near ? { neared: x.g } : {});
+    out.push(text);
+    now = now || near;
+  }
+  return out.length ? { text: out.join("，"), now } : null;
+}
+function spot(k, aloud) {  // the state at row k has come: tell what changed
+  const x = st.game.states[k], sp = spotLine(x);
+  if (!sp || !aloud) return;
+  const el = document.createElement("div");
+  el.className = "item quiet";
+  el.innerHTML = `<span class="head"><span class="clk">${clock(x.g)}</span> 报点</span> <span class="read">· ${esc(sp.text)}</span>`;
+  $("feed").prepend(el);
+  if ($("speakOn").checked && $("speakSpot").checked) say([sp.text], { urgent: sp.now, spot: true });
 }
 // The voices of the menu: this machine's model (when it is running), ElevenLabs' (with a key), the browser's own.
 const LOCAL_SAYS = { off: "没开", starting: "启动中…", loading: "加载模型…", ready: "已就绪", failed: "出错了" };
@@ -320,6 +392,7 @@ async function init() {
   $("every").value = localStorage.getItem("hok.every") || String(st.status.every_s);
   $("speakOn").checked = localStorage.getItem("hok.speak") === "1";
   $("speakRead").checked = localStorage.getItem("hok.speakRead") === "1";
+  $("speakSpot").checked = localStorage.getItem("hok.speakSpot") !== "0";
   await voices();
   $("onlyCalls").checked = localStorage.getItem("hok.onlyCalls") === "1";
   $("coach").classList.toggle("only-calls", $("onlyCalls").checked);
@@ -498,8 +571,8 @@ function loop() {
   const t = live.on ? (st.times.length ? st.times[st.times.length - 1] : 0) : video.currentTime, i = live.on ? st.times.length - 1 : indexAt(t);
   const playing = live.on ? !!(live.on.status && live.on.status.screen.state === "on") : !video.paused && !video.ended;
   if (i !== st.idx) {
-    if (i > st.idx && i - st.idx <= 6) { for (let k = st.idx + 1; k <= i; k++) pushRow(k); }
-    else { $("stream").innerHTML = ""; if (i >= 0) pushRow(i); st.lastTick = null; st.lastAsk = null; }  // a jump: start the stream again from here
+    if (i > st.idx && i - st.idx <= 6) { for (let k = st.idx + 1; k <= i; k++) { pushRow(k); spot(k, true); } }
+    else { $("stream").innerHTML = ""; for (const h in spots) delete spots[h]; if (i >= 0) { pushRow(i); spot(i, false); } st.lastTick = null; st.lastAsk = null; }  // a jump: start the stream again from here, and take where the two are now as known
     st.idx = i;
     drawMap(i >= 0 ? st.game.states[i].s : null);
     showGold(i >= 0 ? st.game.states[i] : null);
@@ -557,7 +630,8 @@ function show(r) {
     } else {
       s.quiet++;
       el.className = "item quiet";
-      el.innerHTML = `<span class="head"><span class="clk">${esc(when)}</span> 不提醒 · ${meta}</span> <span class="read">· ${esc(r.read)}</span>`;
+      const why = r.held === "repeat" ? "和刚说过的一样，没再说" : r.held ? "离上一句太近，没说" : "不提醒";  // a call the coach made and kept to itself is shown, small
+      el.innerHTML = `<span class="head"><span class="clk">${esc(when)}</span> ${why} · ${meta}</span> <span class="read">· ${esc(r.held ? r.unsaid + "。" : "")}${esc(r.read)}</span>`;
     }
   }
   feed.prepend(el);
@@ -635,7 +709,7 @@ function showWatch(x) {  // where the enemy's jungler and mid laner are this sec
       where = `${Math.round(h.unseen_s)} 秒没露面，最后在${placeName(h.zone, lanes)}` + (h.walk_to_me_s !== undefined ? `（走到你这里约 ${h.walk_to_me_s} 秒${could ? "：可能已经到了" : ""}）` : "");
       tone = could ? "here" : "gone";
     } else where = placeName(h.zone, lanes) + (h.walk_to_me_s !== undefined ? ` · 离你约 ${h.walk_to_me_s} 秒` : "");
-    return `<span class="who">${role[h.role] || esc(h.role)}</span><b>${esc(h.hero)}</b><span class="${tone}">${esc(where)}</span>`;
+    return `<span class="who" title="${h.role_by === "usual" ? "按这个英雄常用的分路估的，还没在线上对上" : "按他守的路认出来的"}">${role[h.role] || esc(h.role)}${h.role_by === "usual" ? "（估）" : ""}</span><b>${esc(h.hero)}</b>${(h.class || []).includes("刺客") ? '<span class="here">刺客</span>' : ""}<span class="${tone}">${esc(where)}</span>`;
   }).join("");
 }
 
@@ -768,9 +842,10 @@ $("model").onchange = () => {  // the same game and the same memory of it, asked
 };
 $("speakOn").onchange = () => { localStorage.setItem("hok.speak", $("speakOn").checked ? "1" : "0"); if (!$("speakOn").checked) hush(); };
 $("speakRead").onchange = () => localStorage.setItem("hok.speakRead", $("speakRead").checked ? "1" : "0");
+$("speakSpot").onchange = () => localStorage.setItem("hok.speakSpot", $("speakSpot").checked ? "1" : "0");
 $("voiceGo").onclick = voiceGo;
 setInterval(() => { const s = ((st.voice || {}).local || {}).state; if (!document.hidden && (s === "starting" || s === "loading" || ++st.voiceTick % 5 === 0)) voices(); }, 2000);  // every 2 s while the model is coming up, every 10 s otherwise
-$("voice").onchange = () => { localStorage.setItem("hok.voice", $("voice").value); speech.told = ""; if ($("speakOn").checked) say(["教练的声音换好了"]); };  // a sentence to hear the voice by
+$("voice").onchange = () => { localStorage.setItem("hok.voice", $("voice").value); speech.told = ""; if ($("speakOn").checked) say(["教练的声音换好了"], { urgent: true }); };  // a sentence to hear the voice by
 video.addEventListener("pause", hush);
 video.addEventListener("seeking", hush);
 $("onlyCalls").onchange = () => { localStorage.setItem("hok.onlyCalls", $("onlyCalls").checked ? "1" : "0"); $("coach").classList.toggle("only-calls", $("onlyCalls").checked); };

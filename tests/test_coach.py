@@ -41,6 +41,7 @@ def brief(g: int, enemy_x: float) -> dict:
         "enemies": [{"hero": "李信", "role": "mid", "pos": [enemy_x, 0.5], "zone": "mid_lane"}],
         "last_minute": ["0:10 enemy kill"],
         "near_me": {"allies": ["瑶"], "enemies": []},
+        "fight": {"allies": 3, "enemies": 2, "front": [], "enemies_near": [], "unseen": []},
         "watch": [{"hero": "李信", "role": "mid", "zone": "mid_lane", "walk_to_me_s": 7}],
         "farm": [{"what": "ally_red_buff", "walk_s": 2}, {"what": "ally_camp_1", "walk_s": 3}, {"what": "enemy_blue_buff", "walk_s": 9}],
         "wave": {"left_s_ago": 5, "next_in_s": 28, "at_mid_lane_in_s": 13},
@@ -85,8 +86,9 @@ def test_the_coach_is_told_every_second_since_it_last_asked_never_after(guide):
     assert ["last_minute" in r for r in rows] == [False, False, False, False, True]  # the same list from row to row: once
     assert all([k in r for r in rows] == [False, False, False, False, True] for k in A.NOW_ONLY)  # what is worked out for the player is about now
     assert "state-of-61" not in text and "这句还没说" not in text
-    assert "- 0:30 去河道" in text and "（上一句是 1 秒前说的）" in text
-    assert "玩家用澜（打野）" in text and "敌方：李信" in text
+    assert "- 0:30 去河道" in text and "（上一句是 1 秒前说的，不到 12 秒：除非是立刻要做的事（urgency 为 now），这一次不要开口）" in text
+    assert "（上一句是 30 秒前说的）" in A.turn(g, i, said[:1])  # long enough ago: nothing is added
+    assert "玩家用澜（打野，刺客）。我方：瑶（辅助/法师）、澜（刺客/战士）。敌方：李信（战士）。" in text  # each hero with his class from the game's own list
     assert "现在的阶段：对线期前半（0:30 到 2:00）。这个阶段还没有讲解。" in text and "这一次要写阶段讲解" not in text
     taught = A.turn(g, i, [A.Said(25.0, "先清线\n再去河道", "lane"), A.Said(59.0, "回来清线"), A.Said(5.0, "出门的要点", "open")], brief=A.stage_at(60.0))
     assert "这个阶段你讲过的要点：\n- 先清线\n- 再去河道\n" in taught and "出门的要点" not in taught  # the briefing of this stage, not of the one before
@@ -136,7 +138,7 @@ def test_a_call_goes_out_cached_and_comes_back_checked(guide):
     assert (out["clock"], out["speak"], out["fact"], out["call"], out["urgency"]) == ("1:00", True, "小龙 10 秒后刷新", "清完中线去下河道", "soon")  # what happened, then what to do about it
     assert [c["id"] for c in out["cards"]] == ["a-01"] and out["unknown_cards"] == ["zz-99"]  # a card that is not in the guide is not shown as one
     assert out["usage"] == {"input": 400, "cache_read": 30000, "cache_write": 0, "output": 90} and out["cost_usd"] == round((400 * 4 + 90 * 20 + 30000 * 0.2) / 1e6, 5)
-    assert said == [A.Said(60.0, "小龙 10 秒后刷新，清完中线去下河道")]  # what was said after this moment is forgotten on a jump back
+    assert said == [A.Said(60.0, "小龙 10 秒后刷新，清完中线去下河道", act="清完中线去下河道")]  # what was said after this moment is forgotten on a jump back
     again = A.Coach(client, model="claude-opus-5-5").request(game(), game().at(81.0), said)
     assert again["system"] == [system] and "- 1:00 小龙 10 秒后刷新，清完中线去下河道" in again["messages"][0]["content"]
 
@@ -232,7 +234,7 @@ def test_a_gpt_model_is_asked_the_same_thing_through_its_own_sdk(guide):
     assert body["reasoning"] == {"effort": "low"} and body["text"]["format"] == {"type": "json_schema", "name": "coach_call", "schema": A.ANSWER, "strict": True}
     assert (out["call"], out["urgency"], [c["id"] for c in out["cards"]], out["unknown_cards"]) == ("清完中线去下河道", "soon", ["a-03"], ["zz-99"])
     assert out["usage"] == {"input": 60, "cache_read": 36900, "cache_write": 1040, "output": 70}  # what was read from the cache and written to it is inside input_tokens
-    assert out["cost_usd"] == round((60 * 2 + 70 * 10 + 36900 * 0.1 + 1040 * 2.5) / 1e6, 5) and said == [A.Said(60.0, "清完中线去下河道")]
+    assert out["cost_usd"] == round((60 * 2 + 70 * 10 + 36900 * 0.1 + 1040 * 2.5) / 1e6, 5) and said == [A.Said(60.0, "清完中线去下河道", act="清完中线去下河道")]
     assert coach.request(game(), 61, said)["prompt_cache_key"] == body["prompt_cache_key"]
     assert A.Coach(fake_gpt(refusal=True)[0]).tick(game(), 80.0, [])["error"] == "refusal"
     assert A.Coach(fake_gpt({"speak": True}, state="incomplete")[0]).tick(game(), 80.0, [])["message"] == "模型的回答读不出来（输出被截断）"
@@ -274,7 +276,7 @@ def test_a_deepseek_model_is_told_the_answers_fields_and_its_own_cache_is_counte
     assert body["response_format"] == {"type": "json_object"} and body["reasoning_effort"] == "none" and body["max_tokens"] == A.DEEPSEEK_MAX_TOKENS  # no thinking unless it is asked for: with it a call does not fit in the tick
     assert (coach.effort, A.Coach(model="deepseek-flash", effort="low").effort, A.Coach().effort) == ("none", "low", "low")
     assert "json" in A.shape() and all(f"- {key}：" in A.shape() for key in A.ANSWER["properties"])  # its JSON mode wants the word and the fields in the prompt
-    assert (out["call"], out["urgency"], out["cards"], said) == ("清完中线去下河道", "soon", [], [A.Said(60.0, "清完中线去下河道")])
+    assert (out["call"], out["urgency"], out["cards"], said) == ("清完中线去下河道", "soon", [], [A.Said(60.0, "清完中线去下河道", act="清完中线去下河道")])
     assert out["usage"] == {"input": 3000, "cache_read": 42000, "cache_write": 0, "output": 300}
     assert out["cost_usd"] == round((3000 * 0.15 + 300 * 0.60 + 42000 * 0.003) / 1e6, 5)
     client, sent = fake_deepseek(["   ", {"speak": True, "call": "回城"}])  # it answers with spaces when it has no JSON: asked once more
@@ -312,3 +314,27 @@ def test_which_sign_in_a_model_needs(monkeypatch):
     assert A.signed_in("gpt-6.2-sol") is False and "OPENAI_API_KEY" in A.sign_in("gpt-6.2-sol") and "ant auth login" in A.sign_in("claude-opus-5-5")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     assert A.signed_in("gpt-6.2-sol") is True
+
+
+def test_a_call_too_soon_after_the_last_or_worded_like_a_recent_one_is_made_but_not_said(guide):
+    said = [A.Said(40.0, "小龙 10 秒后刷新，清完中线去下河道", act="清完中线去下河道")]
+    assert A.hold(60.0, "去打蓝 buff", False, said) == ""  # the last call is 20 s old
+    assert A.hold(50.0, "去打蓝 buff", False, said) == "quiet" and A.hold(50.0, "一打二，撤", True, said) == ""  # 10 s: only a call for now gets through
+    assert A.hold(50.0, "一打二，撤", True, [A.Said(45.0, "退到塔下", act="退到塔下", now=True)]) == "quiet"  # ...and not on the heels of another call for now
+    assert A.hold(50.0, "一打三，撤", True, [A.Said(45.0, "退到塔下", act="退到塔下", now=True)], pressed=True) == ""  # ...unless he is outnumbered where he stands: that one is always said
+    assert A.hold(60.0, "清完中线去下河道集合", True, said) == "repeat" and A.hold(75.0, "清完中线去下河道集合", False, said) == ""  # the same action within half a minute, urgent or not, whatever fact it hangs on
+    assert A.hold(50.0, "去打蓝 buff", False, [A.Said(45.0, "先清线", "lane")]) == ""  # a briefing is not a call
+    client, sent = fake({"read": "红区空了", "speak": True, "fact": "", "call": "去打蓝 buff", "urgency": "soon", "cards": []})
+    said = [A.Said(55.0, "清完中线去下河道")]
+    out = A.Coach(client, model="claude-opus-5-5").tick(game(), 80.4, said)
+    assert (out["speak"], out["call"], out["held"], out["unsaid"]) == (False, "", "quiet", "去打蓝 buff") and said == [A.Said(55.0, "清完中线去下河道")]  # shown small on the page, and not remembered as said
+    free: list[A.Said] = []
+    assert "held" not in A.Coach(client, model="claude-opus-5-5").tick(game(), 80.4, free) and free == [A.Said(60.0, "去打蓝 buff", act="去打蓝 buff")]
+
+
+def test_the_rules_start_from_where_the_player_stands_speak_of_the_wave_seldom_and_place_him_in_a_fight(guide):
+    for heading in ("# 从他现在的位置出发", "# 兵线少说", "# 团战站位", "# 对面中路和打野在哪（报点）"):
+        assert heading in A.RULES
+    assert A.RULES.index("# 从他现在的位置出发") < A.RULES.index("# 对面中路和打野在哪（报点）") < A.RULES.index("# 战局 JSON 怎么读")
+    assert "总是说兵线在哪，太频繁了" in A.RULES and "团战时提醒我们站位，但要根据敌我英雄位置状态来说" in A.RULES  # the player's own words, quoted
+    assert "页面会自己读出来" in A.RULES and "role_by: usual" in A.RULES and "fight" in A.NOW_ONLY
