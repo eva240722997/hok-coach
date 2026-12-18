@@ -295,6 +295,16 @@ were asked about it spoke 12 times in 13 where `gpt-6.2-sol` spoke 5, and it
 names camps in words the state does not use: the rules were written and judged
 on the GPT model, not on this one.
 
+The page can say a call aloud. 语音 turns the voice on and off, 读解释 adds the
+explanation printed under the call, and 声音 chooses the voice. What is said
+is the line in large type, the fact and the action; a stage's briefing is never
+read out. A new call cuts off whatever is still being said, and the game's own
+sound is turned down while the coach talks. With `ELEVENLABS_API_KEY` set the
+voices are ElevenLabs' (`--voice-model`, default `eleven_v4_turbo`), at a list
+price of $0.04 per 1 000 characters: about $0.0008 for a call and $0.004 with
+its explanation. Without the key the browser's own voice speaks, which costs
+nothing. The sentence is all that is sent to ElevenLabs.
+
 ## Teaching videos and articles: transcript and cards
 
 ```sh

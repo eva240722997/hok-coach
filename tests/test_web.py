@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from hok import library
 from hok import state as S
 from hok.coach import agent as A
+from hok.coach import voice as V
 from hok.schema.video import Source, StageRecord, VideoKind, VideoMeta
 from hok.web import server
 from test_state import ROSTER, clean, frame, hero
@@ -131,6 +132,39 @@ def test_the_page_chooses_the_model_from_a_menu_and_each_model_has_its_own_coach
     assert ask(36.0, model="gpt-9-nobody").status_code == 422  # only the menu's models: the name goes into a paid call
     read = client.get("/api/coach/prompt", params={"video_id": "pov_aaaaaaaa", "t": 35.0, "model": "deepseek-flash"}).text
     assert read.startswith("model: deepseek-flash    effort: low")
+
+
+class Loud:
+    """A voice that answers from here."""
+
+    def __init__(self):
+        self.said = []
+
+    def status(self):
+        return {"ready": True, "why": "", "voices": [{"id": "v1", "name": "老陈", "zh": True}], "voice": "v1"}
+
+    def say(self, text, voice=None):
+        if not text.strip():
+            raise V.VoiceError("empty", "没有要说的话", 400)
+        self.said.append((text, voice))
+        return b"mp3", {"chars": len(text), "cost_usd": 0.0008, "latency_s": 0.4}
+
+
+def test_the_page_gets_a_call_as_sound_and_reads_only_the_main_line_unless_asked(site):
+    client, _ = site
+    assert client.get("/api/voice").json()["ready"] is False  # no key here: the page uses the browser's voice
+    loud = Loud()
+    client = TestClient(server.create_app(Quiet(), voice=loud))
+    assert client.get("/api/voice").json()["voices"] == [{"id": "v1", "name": "老陈", "zh": True}]
+    r = client.post("/api/voice/say", json={"text": "离开她，往上河道靠", "voice": "v1"})
+    assert (r.status_code, r.content, r.headers["content-type"], r.headers["x-voice-cost"], r.headers["x-voice-chars"]) == (200, b"mp3", "audio/mpeg", "0.0008", "9")
+    assert loud.said == [("离开她，往上河道靠", "v1")]
+    bad = client.post("/api/voice/say", json={"text": "  "})
+    assert (bad.status_code, bad.json()) == (400, {"error": "empty", "message": "没有要说的话"})
+    page = client.get("/").text
+    assert 'id="speakOn"' in page and 'id="speakRead"' in page and 'id="voice"' in page
+    assert '$("speakRead").checked && r.read ? [r.read] : []' in page  # the explanation is said only when its box is ticked
+    assert "brief" not in page[page.index("async function say(") : page.index("async function say(") + 900]  # a stage's briefing is never read out
 
 
 def test_the_page_uses_nothing_a_browser_keeps_for_https_and_localhost():

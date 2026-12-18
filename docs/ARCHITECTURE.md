@@ -878,6 +878,42 @@ What followed from it:
   words the state does not give it. The rules were written and judged on the
   GPT model; nothing in them has been changed or judged for this one.
 
+The coach's voice (2026-12-17, at the user's request: "it only speak up for the
+main messaging", with an option to read out the explanation, and a switch to
+turn it on and off). The page says a call as it shows it:
+
+- What is said is the line in large type, `fact` and `call`. `read`, the
+  explanation under it, is said after it only when 读解释 is ticked. A stage's
+  briefing is never read out: six points take longer to say than the stage
+  takes to begin.
+- A new call cuts off whatever is still being said, the explanation of the
+  last call included: advice for a moment that has passed is noise. Pausing or
+  seeking the video, and unticking 语音, stop it at once.
+- The game's own sound is turned down to three tenths while the coach talks
+  and given back afterwards.
+- The voice is ElevenLabs' (`coach.voice`, the way the user's earlier projects
+  speak): the page posts a sentence to `/api/voice/say` and plays the MP3 that
+  comes back, so the key (`ELEVENLABS_API_KEY`) never reaches the page. The
+  model is `eleven_v4_turbo`, the one ElevenLabs' pages name for real-time use
+  (about 100 ms to the first sound by their figure, Mandarin among its
+  languages, $0.04 per 1 000 characters; read 2026-12-17), told the language is
+  Chinese and to speak at 1.1 times its pace. 声音 lists the account's voices,
+  those ElevenLabs has checked in Chinese first; changing it says a sentence in
+  the new voice.
+- The explanation's sound is asked for when the main line starts to play, not
+  with it: it is ready when the line ends, and is not paid for when the call is
+  cut off before then.
+- A sentence is cut at 300 characters, only a voice of the account is used, and
+  no more than 300 sentences are made in ten minutes: guards against a page
+  gone wrong, since any device on the home network can reach the page.
+- Without a key, or when ElevenLabs fails, the browser's own voice says the
+  sentence, and the trouble is noted once in the coach's column.
+
+Checked in Chrome with made-up calls and the two voices stood in for: nothing is
+said with the switch off; the main line alone; the explanation after it when
+asked for; a new call cutting in; the switch turned off in the middle of a
+sentence; the game's volume going from 0.8 to 0.24 and back.
+
 Measured on 2026-12-16 with real calls on the three games:
 
 | Model, effort | A call, guide cached | A call costs | A 16-minute game, every 5 s | What it said in 8 ticks in a row |

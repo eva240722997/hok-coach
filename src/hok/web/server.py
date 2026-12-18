@@ -11,7 +11,8 @@ states up to that time, so the page cannot hand it anything from later in the ga
 
 It listens on this machine only. The videos it plays are the user's study material and
 stay here; what goes to the model (OpenAI's, DeepSeek's or Anthropic's, by its name) is
-text: the state, and the guide of the player's role.
+text: the state, and the guide of the player's role. When the page reads a call aloud
+in the coach's voice (`coach.voice`), the sentence goes to ElevenLabs.
 """
 
 from __future__ import annotations
@@ -21,13 +22,14 @@ import threading
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from .. import library
 from .. import state as S
 from ..coach import agent as A
 from ..coach import knowledge as K
+from ..coach import voice as V
 from ..schema.video import VideoKind
 
 STATIC = Path(__file__).parent / "static"
@@ -47,9 +49,15 @@ class Tick(BaseModel):
     model: str | None = None  # one of the page's menu; the one the server was started with when not given
 
 
-def create_app(coach: A.Coach | None = None, make=None, effort: str | None = None) -> FastAPI:
-    """`coach` asks the model the server was started with; `make(model)` gives the coach for another model of the page's menu. `effort`: how hard every model thinks, each its own default when not given."""
+class Say(BaseModel):
+    text: str  # one sentence of a call, as the page shows it
+    voice: str | None = None  # one of the voices `/api/voice` lists; the default one when not given
+
+
+def create_app(coach: A.Coach | None = None, make=None, effort: str | None = None, voice: V.Voice | None = None) -> FastAPI:
+    """`coach` asks the model the server was started with; `make(model)` gives the coach for another model of the page's menu. `effort`: how hard every model thinks, each its own default when not given. `voice` says a call aloud."""
     app = FastAPI(title="HoK coach", docs_url=None, redoc_url=None, openapi_url=None)
+    voice = voice or V.Voice()
     coach = coach or A.Coach(effort=effort)
     make = make or (lambda model: A.Coach(model=model, effort=effort))
     coaches = {coach.model: coach}
@@ -143,6 +151,18 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
             "modes": {m.key: {"name": m.name, "gold_per_min": m.gold_per_min} for m in A.MODES.values()},
         }
 
+    @app.get("/api/voice")
+    def voice_status():
+        return voice.status()
+
+    @app.post("/api/voice/say")
+    def say(req: Say):
+        try:
+            audio, took = voice.say(req.text, req.voice)
+        except V.VoiceError as e:
+            return JSONResponse({"error": e.error, "message": e.message}, status_code=e.status)
+        return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store", "X-Voice-Chars": str(took["chars"]), "X-Voice-Cost": str(took["cost_usd"] or 0), "X-Voice-Seconds": str(took["latency_s"])})
+
     @app.post("/api/coach/tick")
     def tick(req: Tick):
         g = game(req.video_id, req.role)
@@ -183,11 +203,11 @@ def port_free(port: int) -> bool:
     return True
 
 
-def serve(port: int = PORT, model: str = A.MODEL, effort: str | None = None, open_page: bool = False) -> None:
+def serve(port: int = PORT, model: str = A.MODEL, effort: str | None = None, open_page: bool = False, voice_model: str = V.MODEL) -> None:
     import uvicorn
 
     if open_page:
         import webbrowser
 
         threading.Timer(1.0, webbrowser.open, [f"http://127.0.0.1:{port}"]).start()
-    uvicorn.run(create_app(A.Coach(model=model, effort=effort), effort=effort), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(create_app(A.Coach(model=model, effort=effort), effort=effort, voice=V.Voice(model=voice_model)), host="127.0.0.1", port=port, log_level="warning")

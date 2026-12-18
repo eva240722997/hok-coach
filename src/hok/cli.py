@@ -304,7 +304,7 @@ def cmd_serve(args) -> int:
         print(f"port {args.port} is in use by another program; pick another with --port")
         return 1
     print(f"http://127.0.0.1:{args.port}  (model {args.model}, effort {args.effort or 'each model its own'}; Ctrl-C stops it)")
-    server.serve(args.port, args.model, args.effort, open_page=args.open)
+    server.serve(args.port, args.model, args.effort, open_page=args.open, voice_model=args.voice_model)
     return 0
 
 
@@ -569,6 +569,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             p.add_argument("--port", type=int, default=8791)
             p.add_argument("--open", action="store_true", help="open the page in the browser")
+            p.add_argument("--voice-model", default="eleven_v4_turbo", help="the ElevenLabs model that reads a call aloud (ELEVENLABS_API_KEY; without the key the page uses the browser's voice)")
 
     p = sub.add_parser("subs", help="read a teaching video's burned-in subtitles into transcript.json")
     p.add_argument("ids", nargs="*")

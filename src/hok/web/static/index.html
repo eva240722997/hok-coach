@@ -13,7 +13,8 @@
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
-  header { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; min-width: 0; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; min-width: 0; }
+  #voice { max-width: 190px; }
   header label:first-of-type { flex: 0 1 430px; min-width: 150px; }
   header label:first-of-type select { flex: 1; min-width: 0; max-width: none; }
   h1 { font-size: 15px; margin: 0 6px 0 0; white-space: nowrap; }
@@ -108,7 +109,9 @@
   <label title="教练按什么目标给建议。极速刷钱：一切围绕每分钟经济">模式 <select id="mode"></select></label>
   <label title="每次把上一次到这一次之间每一秒的战局都发给教练">每隔 <select id="every"><option value="3">3 秒</option><option value="5" selected>5 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="30">30 秒</option></select> 问一次，带上这几秒的全部战局</label>
   <label><input type="checkbox" id="coachOn" checked> 教练</label>
-  <label><input type="checkbox" id="speakOn"> 朗读</label>
+  <label title="语音开关：把每句提醒读出来，只读大字那一句。关掉时正在读的那句立刻停下"><input type="checkbox" id="speakOn"> 语音</label>
+  <label title="大字那一句读完，接着把下面小字的解释也读出来"><input type="checkbox" id="speakRead"> 读解释</label>
+  <label title="用哪个声音读。浏览器语音不花钱；其余是 ElevenLabs 的声音">声音 <select id="voice"><option value="browser">浏览器语音</option></select></label>
   <span class="spacer"></span>
   <span id="cost" class="chip" title="按列表价估算，不是账单">花费 $0.000</span>
   <label title="教练用哪个模型。换了模型，教练对这一局说过的话还记着">模型 <select id="model"></select></label>
@@ -140,7 +143,8 @@ const clock = g => `${Math.floor(g / 60)}:${String(Math.floor(g % 60)).padStart(
 const URG = { now: "立刻", soon: "马上", info: "留意" };
 const MAX_ROWS = 400;
 const st = { status: null, videos: [], game: null, times: [], idx: -1, lastTick: null, lastAsk: null, busy: false, session: "", last: null,
-             stats: { calls: 0, quiet: 0, skipped: 0, latency: 0, answered: 0, cost: 0, read: 0, fresh: 0 } };
+             stats: { calls: 0, quiet: 0, skipped: 0, latency: 0, answered: 0, cost: 0, read: 0, fresh: 0, voice: 0 }, voice: null };
+const speech = { token: 0, stop: null, saved: null, told: "" };  // what is being said now, the game's own volume while it is turned down, and the last trouble that was reported
 const video = $("player");
 
 function hl(json) {
@@ -163,6 +167,64 @@ function pretty(v, pad = "") {  // indented, with a list of plain values kept on
 }
 
 function notice(html) { $("notice").hidden = !html; $("notice").innerHTML = html || ""; }
+
+// The coach's voice. A new call cuts off whatever is still being said: advice for a moment that has passed is noise.
+function duck(on) {  // the game's own sound steps back while the coach talks
+  if (on && speech.saved === null) { speech.saved = video.volume; video.volume = speech.saved * 0.3; }
+  else if (!on && speech.saved !== null) { video.volume = speech.saved; speech.saved = null; }
+}
+function hush() {
+  speech.token++;
+  if (speech.stop) { const stop = speech.stop; speech.stop = null; stop(); }
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  duck(false);
+}
+function voiceTrouble(message) {  // said once, not at every call
+  if (speech.told === message) return;
+  speech.told = message;
+  const note = document.createElement("div"); note.className = "item quiet";
+  note.innerHTML = `<span class="head">语音</span> <span class="read">· ${esc(message)}。这一句改用浏览器语音。</span>`;
+  $("feed").prepend(note);
+}
+async function clip(text) {  // a sentence as sound in the chosen voice; null when the browser is to say it
+  if ($("voice").value === "browser") return null;
+  try {
+    const r = await fetch("/api/voice/say", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, voice: $("voice").value }) });
+    if (!r.ok) { voiceTrouble((await r.json().catch(() => ({}))).message || `语音服务返回了 ${r.status}`); return null; }
+    st.stats.voice += Number(r.headers.get("X-Voice-Cost")) || 0; showStats();
+    return URL.createObjectURL(await r.blob());
+  } catch (e) { voiceTrouble("连不上本地的语音服务"); return null; }
+}
+function playClip(url) {
+  return new Promise(done => {
+    const a = new Audio(url);
+    const end = () => { if (speech.stop === stop) speech.stop = null; URL.revokeObjectURL(url); done(); };
+    const stop = () => { a.pause(); end(); };
+    speech.stop = stop; a.onended = a.onerror = end;
+    a.play().catch(end);
+  });
+}
+function byBrowser(text) {
+  return new Promise(done => {
+    if (!("speechSynthesis" in window)) return done();
+    const u = new SpeechSynthesisUtterance(text); u.lang = "zh-CN"; u.rate = 1.15; u.onend = u.onerror = () => done();
+    speechSynthesis.speak(u);
+  });
+}
+async function say(texts) {
+  hush();
+  const mine = speech.token;
+  duck(true);
+  let next = clip(texts[0]);
+  for (let k = 0; k < texts.length; k++) {
+    const url = await next;
+    if (mine !== speech.token) { if (url) URL.revokeObjectURL(url); return; }  // something newer is being said
+    next = k + 1 < texts.length ? clip(texts[k + 1]) : null;  // the sentence after this one is asked for as this one starts: ready when it ends, and not paid for when the call is cut off before it is said
+    await (url ? playClip(url) : byBrowser(texts[k]));
+    if (mine !== speech.token) { if (next) next.then(u => u && URL.revokeObjectURL(u)); return; }
+  }
+  duck(false);
+}
 function newSession() {  // not crypto.randomUUID: a browser has it only on https and localhost, and the page is also opened by its home-network address
   return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
 }
@@ -183,6 +245,14 @@ async function init() {
   $("mode").value = st.status.modes[localStorage.getItem("hok.mode")] ? localStorage.getItem("hok.mode") : "coach";
   $("every").value = localStorage.getItem("hok.every") || String(st.status.every_s);
   $("speakOn").checked = localStorage.getItem("hok.speak") === "1";
+  $("speakRead").checked = localStorage.getItem("hok.speakRead") === "1";
+  try { st.voice = await (await fetch("/api/voice")).json(); } catch (e) { st.voice = { ready: false, voices: [] }; }
+  if (st.voice.ready) {
+    $("voice").innerHTML += st.voice.voices.map(v => `<option value="${esc(v.id)}">${esc(v.name.slice(0, 28))}${v.zh ? " · 中文" : ""}</option>`).join("");
+    const kept = localStorage.getItem("hok.voice");
+    $("voice").value = [...$("voice").options].some(o => o.value === kept) ? kept : (st.voice.voice || "browser");
+  }
+  $("voice").title = st.voice.ready ? `ElevenLabs（${st.voice.model}）的声音；浏览器语音不花钱` : `现在只有浏览器语音。${st.voice.sign_in || ""}`;
   $("onlyCalls").checked = localStorage.getItem("hok.onlyCalls") === "1";
   $("coach").classList.toggle("only-calls", $("onlyCalls").checked);
   const ready = st.videos.filter(v => v.ready);
@@ -291,7 +361,7 @@ function show(r) {
       if (!(r.cards || []).length && !(r.unknown_cards || []).length) { const b = document.createElement("span"); b.className = "dim"; b.textContent = "只凭战局，没有引用知识库"; cards.appendChild(b); }
       el.appendChild(cards);
       setNow(r);
-      if ($("speakOn").checked && "speechSynthesis" in window) { const say = new SpeechSynthesisUtterance((r.fact ? r.fact + "，" : "") + r.call); say.lang = "zh-CN"; say.rate = 1.15; speechSynthesis.cancel(); speechSynthesis.speak(say); }
+      if ($("speakOn").checked) say([(r.fact ? r.fact + "，" : "") + r.call, ...($("speakRead").checked && r.read ? [r.read] : [])]);  // the line in large type; the explanation under it only when asked for
     } else {
       s.quiet++;
       el.className = "item quiet";
@@ -366,7 +436,7 @@ function setNow(r) {
 function showStats() {
   const s = st.stats;
   $("coachStats").textContent = s.answered ? `提醒 ${s.calls} 句 · 沉默 ${s.quiet} 次 · 平均 ${(s.latency / s.answered).toFixed(1)} 秒` + (s.skipped ? ` · 来不及问 ${s.skipped} 次` : "") : "";
-  $("cost").textContent = `花费 $${s.cost.toFixed(3)}` + (s.read + s.fresh ? ` · 缓存 ${Math.round(100 * s.read / (s.read + s.fresh))}%` : "");
+  $("cost").textContent = `花费 $${s.cost.toFixed(3)}` + (s.voice ? ` · 语音 $${s.voice.toFixed(3)}` : "") + (s.read + s.fresh ? ` · 缓存 ${Math.round(100 * s.read / (s.read + s.fresh))}%` : "");
 }
 
 function drawMap(s) {
@@ -452,7 +522,11 @@ $("model").onchange = () => {  // the same game and the same memory of it, asked
   note.innerHTML = `<span class="head">模型改为 ${esc($("model").value)}</span>`;
   $("feed").prepend(note);
 };
-$("speakOn").onchange = () => { localStorage.setItem("hok.speak", $("speakOn").checked ? "1" : "0"); if (!$("speakOn").checked && "speechSynthesis" in window) speechSynthesis.cancel(); };
+$("speakOn").onchange = () => { localStorage.setItem("hok.speak", $("speakOn").checked ? "1" : "0"); if (!$("speakOn").checked) hush(); };
+$("speakRead").onchange = () => localStorage.setItem("hok.speakRead", $("speakRead").checked ? "1" : "0");
+$("voice").onchange = () => { localStorage.setItem("hok.voice", $("voice").value); speech.told = ""; if ($("speakOn").checked) say(["教练的声音换好了"]); };  // a sentence to hear the voice by
+video.addEventListener("pause", hush);
+video.addEventListener("seeking", hush);
 $("onlyCalls").onchange = () => { localStorage.setItem("hok.onlyCalls", $("onlyCalls").checked ? "1" : "0"); $("coach").classList.toggle("only-calls", $("onlyCalls").checked); };
 setInterval(loop, 200);
 init();

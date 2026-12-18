@@ -52,6 +52,10 @@ order and which parts exist.
   off the provider's own page on the day, not remembered. A call to any of
   them spends the user's money: keep test runs to a few ticks, and say
   afterwards what they cost.
+  The page says a call aloud when 语音 is ticked (`coach.voice`: ElevenLabs
+  with `ELEVENLABS_API_KEY`, the browser's own voice without it): the line in
+  large type only, its explanation when 读解释 is ticked, never a briefing.
+  ElevenLabs is paid by the character, so the same care goes for its tests.
 - Teaching videos are the knowledge base, not test material for the readers:
   `uv run hok subs <id>` reads the burned-in subtitles into `transcript.json`,
   `uv run hok script <id>` prints it, cards are written from it by the rules in
