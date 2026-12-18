@@ -60,6 +60,7 @@ class Tick(BaseModel):
     video_id: str
     t: float
     role: str | None = None
+    hero: str | None = None  # the hero of the page's preset: the one the player says he plays, when it is not to be the one read off the screen
     span_s: float = A.EVERY_S  # how far back the states the coach is given go: to the page's last question
     mode: str = A.STANDARD.key  # what the player wants out of the game; the page starts a new session when it changes
     model: str | None = None  # one of the page's menu; the one the server was started with when not given
@@ -97,7 +98,7 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
     make = make or (lambda model: A.Coach(model=model, effort=effort))
     coaches = {coach.model: coach}
     offered = list(dict.fromkeys((*A.OFFERED, coach.model)))
-    games: dict[tuple[str, str | None], A.Game] = {}
+    games: dict[tuple[str, str | None, str | None], A.Game] = {}
     said: dict[str, list[A.Said]] = {}
     lock = threading.Lock()
     watch = watch or (lambda serial, record, model: L.Session(serial, record, model=model))
@@ -136,22 +137,24 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
             raise HTTPException(404, "not a game")
         return meta
 
-    def game(video_id: str, role: str | None) -> A.Game:
+    def game(video_id: str, role: str | None, hero: str | None = None) -> A.Game:
         role = role if role in K.ROLE_NAME else None
+        hero = hero if hero and any(hero in names for names in K.pools().values()) else None  # a hero of the player's own list only: the name goes into a paid call
         if video_id == L.GAME_ID:  # the game being played
             session = live["session"]
             if session is None or not session.game.states:
                 raise HTTPException(409, "实时模式还没有读到对局")
             session.game.role = role or session.guess
+            session.game.hero = hero or session.game.seen  # the preset's hero, or the one the loading screen showed
             return session.game
         video(video_id)
         with lock:
-            if (video_id, role) not in games:
+            if (video_id, role, hero) not in games:
                 try:
-                    games[video_id, role] = A.load(video_id, role)
+                    games[video_id, role, hero] = A.load(video_id, role, hero)
                 except (FileNotFoundError, ValueError) as e:
                     raise HTTPException(409, str(e)) from None
-            return games[video_id, role]
+            return games[video_id, role, hero]
 
     def pick(model: str | None):
         """The coach that asks `model`. Only the menu's models: the name goes into a paid call."""
@@ -193,9 +196,9 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
         return sorted(out, key=lambda v: (not v["ready"], v["title"]))
 
     @app.get("/api/videos/{video_id}/states")
-    def states(video_id: str, role: str | None = None):
-        g = game(video_id, role)
-        return {"id": g.video_id, "hero": g.hero, "role": g.role, "allies": g.allies, "enemies": g.enemies, "sites": S.sites_pov(), "lanes": S.lanes_pov(), "states": g.states}
+    def states(video_id: str, role: str | None = None, hero: str | None = None):
+        g = game(video_id, role, hero)
+        return {"id": g.video_id, "hero": g.hero, "seen": g.seen, "role": g.role, "allies": g.allies, "enemies": g.enemies, "sites": S.sites_pov(), "lanes": S.lanes_pov(), "states": g.states}
 
     @app.get("/media/{video_id}")
     def media(video_id: str):
@@ -276,6 +279,8 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
             "sign_in": A.sign_in(coach.model),
             "models": [{"id": m, "by": A.WHO[A.provider(m)], "effort": coach.effort if m == coach.model else A.effort_of(m, effort), "signed_in": A.signed_in(m), "sign_in": A.sign_in(m)} for m in offered],
             "roles": K.ROLE_NAME,
+            "presets": K.presets(),  # a role and a hero of the player's own list, with how many cards the coach has about the hero
+            "taught": K.taught(),  # ...and the same of every hero a video has taught, for a game played on another
             "guides": {r: K.books(r) for r in K.ROLE_NAME},
             "modes": {m.key: {"name": m.name, "gold_per_min": m.gold_per_min} for m in A.MODES.values()},
         }
@@ -367,7 +372,7 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
 
     @app.post("/api/coach/tick")
     def tick(req: Tick):
-        g = game(req.video_id, req.role)
+        g = game(req.video_id, req.role, req.hero)
         with lock:
             mine = said.setdefault(req.session, [])
             while len(said) > SESSIONS:
@@ -375,9 +380,9 @@ def create_app(coach: A.Coach | None = None, make=None, effort: str | None = Non
         return pick(req.model).tick(g, req.t, mine, req.span_s, mode=A.mode_of(req.mode))
 
     @app.get("/api/coach/prompt", response_class=PlainTextResponse)
-    def prompt(video_id: str, t: float, role: str | None = None, session: str = "", span_s: float = A.EVERY_S, mode: str = A.STANDARD.key, model: str | None = None):
+    def prompt(video_id: str, t: float, role: str | None = None, hero: str | None = None, session: str = "", span_s: float = A.EVERY_S, mode: str = A.STANDARD.key, model: str | None = None):
         """What the coach would send the model at video time `t`, to read."""
-        g = game(video_id, role)
+        g = game(video_id, role, hero)
         i = g.at(t)
         if i is None:
             raise HTTPException(409, "no game on screen yet at that time")

@@ -53,8 +53,8 @@ class Record:
     places: dict[str, tuple[float, float]]
 
     @classmethod
-    def of(cls, video_id: str, role: str | None = None) -> Record:
-        game = A.load(video_id, role)
+    def of(cls, video_id: str, role: str | None = None, hero: str | None = None) -> Record:
+        game = A.load(video_id, role, hero)
         states, events = S.fuse(video_id)
         income = S.Income()
         for f in json.loads((library.video_dir(video_id) / "hud.json").read_text(encoding="utf-8"))["frames"]:

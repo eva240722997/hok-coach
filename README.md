@@ -242,6 +242,8 @@ player's word:
 uv run hok serve --open          # http://127.0.0.1:8791; the page has a menu of models, --model sets the one it starts with
 uv run hok coach <id> --at 6:40  # one call from the command line; --dry prints what would be sent
 uv run hok coach <id> --at 6:40 --mode gold   # the same moment in the 极速刷钱 mode
+uv run hok coach <id> --at 6:40 --hero 西施    # taught as that hero, whatever hero the screen showed
+uv run hok presets               # the page's presets (a role and a hero of kb/player.yaml) and the cards behind each hero
 uv run hok judge <id> --from 1:00 --to 3:30 --mode gold --tag r4   # the coach over a stretch, judged; a paid call a question
 uv run hok judge <id> --score r1 r4                                 # the counts of saved runs, no call
 ```
@@ -259,6 +261,14 @@ later. It says two kinds of thing, and names the knowledge cards each rests on:
   the player's hero and role play the stage, in up to six points, each resting
   on a card, and what the knowledge base does not yet say about it.
   `uv run hok coach <id> --at 0:10 --brief` prints one.
+
+The page's 预设 menu is a role and a hero the player plays on it (中路 妲己),
+from `kb/player.yaml`. With a hero chosen the coach is given, ahead of the
+role's guide, every card about playing that hero, under what it is about
+(skills, lane, ganks, fights and position, items, matchups), and teaches the
+hero and not the lane alone. What it says of a hero is what a card says: a
+hero no teaching video has covered has no cards, the menu and the page say so,
+and the coach teaches his role.
 
 The coach weighs how the sides stand (kills, towers, who is alive, who keeps
 dying) before it speaks.

@@ -26,6 +26,12 @@ What it knows about the game is the guide of the player's role (`coach.knowledge
 ahead of everything that changes so the model's prompt cache holds it from call to call.
 A call names the cards it rests on, and an id that is not in the guide is dropped.
 
+The player may say which hero he plays (a preset of the page, 中路 妲己; `--hero`): the
+guide then opens with the cards about that hero, and the rules have the coach teach the
+hero and not the role alone: where he stands, how he fights, what he buys. What it says
+of a hero is still what a card says. A hero no video has taught has no cards, the coach is
+told so, and it teaches his role.
+
 The model is OpenAI's, DeepSeek's or Anthropic's, by its name: `gpt-...` goes through the
 OpenAI SDK (`OPENAI_API_KEY`), `deepseek-...` through the same SDK pointed at DeepSeek
 (`DEEPSEEK_API_KEY`), `claude-...` through the Anthropic SDK (`ant auth login`, or
@@ -77,6 +83,7 @@ BRIEF_LEAD_S = 8.0  # a stage's briefing is asked for this long before the stage
 BRIEF_MAX = 6  # points in a briefing
 NOW_ONLY = ("last_minute", "farm", "near_me", "fight", "watch", "wave", "camps_back_est_s")  # parts of a state that are said on the last row only
 LANER_BUFF_S = 390.0  # until 6:30 a player who is not the jungler is not shown a buff among his sources of gold. The player's word (2026-12-17): a mid laner or marksman takes no buff early, only small camps. The time is measured: in three games every buff of the player's side that went before 6:33 went with the jungler at it; the first taken without him went at 6:33, 9:05 and 11:52, each a red buff taken by the marksman
+GEAR = "出装和铭文"  # the heading of a hero's section (`knowledge.TOPICS`) his cards about items are under
 GOLD_TARGET = 1000  # gold a minute the 极速刷钱 mode holds the player to (the user's figure; the jungler of the first sample game ended at 999)
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 WITH_FALLBACK = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}  # models whose declined requests the API can re-run on another
@@ -155,6 +162,19 @@ RULES = """你是《王者荣耀》的教练，陪玩家打一局。下面的知
 - 英雄的技能效果、连招、加点、出装、谁克制谁，只能照知识库里写的说。知识库没讲的不要凭印象编：宁可不说，也不要给一句听起来对、其实没有依据的话。
 - 卡片的条件是你看不到的东西（等级、血量、技能有没有好）时，把条件原样说给玩家，由他自己判断：“到 2 级再换血”“技能好了再上”。不要替他假设条件成立。
 - 卡片带“英雄”的，是讲玩家这个英雄的；带“对上”的，是对面有那个英雄时才用得上。
+
+# 按这个英雄教
+
+输入开头写着玩家这一局用的英雄，和知识库里专讲这个英雄的卡片有多少张。有的话，知识库最前面一节“这一局的英雄”就是这些卡片，按技能和连招、对线和清线、抓人和支援、团战和站位、出装和铭文、对位分好了。玩家的要求：选了英雄，就不只按位置教，还要按这个英雄教，站位、团战、出装都要说到这个英雄头上。
+
+- 位置的手册讲这条路怎么打，“这一局的英雄”讲这个英雄怎么打。同一件事两边都有卡片，用英雄的那张；两边说法不一样，照英雄的那张。
+- 站位和团战：身边要打团（最后一行有 fight）时，先看这一节“团战和站位”里的卡片，再照“团战站位”一节把它落到这一刻的人和位置上。
+- 技能和连招：照卡片写的顺序和条件说。条件是你看不到的（技能好没好、有没有闪现、几级），原样带给玩家。
+- 出装：只说卡片里写了的装备，连同卡片的条件一起说：卡片写的是“某种情况下先出某件装备”，就把那种情况和那件装备一起说，不要只报装备名。你看不到他已经买了什么，也不知道装备的价钱：不要说“钱够了”，不要自己排出装顺序，不要推荐卡片没提过的装备。出装的话写在阶段讲解里，或者在他阵亡、回城的时候说，那是他能买东西的时候；清线和打架的时候不说。
+- 他阵亡等复活时，输入末尾会写“玩家阵亡了，这是他这一局里能安心买装备的空档”，并列出这个英雄讲出装的卡片编号。逐张看条件：条件是你看得到的（对面有哪一类英雄、顺风还是逆风、打到了哪个阶段）而且对得上，这一次的提醒就说那件装备，call 里带上条件；条件是你看不到的（他对线有没有优势、身上缺不缺保命手段），把条件原样带给他，由他自己判断；条件对不上的那张不要说。都对不上，就照常说复活后去哪。
+- 对位：带“对上”的卡片，只在这一局对面有那个英雄时用。
+- 这一节没讲到的，就是知识库还没有教这个英雄的这件事：不要凭印象补。写阶段讲解时，把这个英雄最缺的一样写进 missing。
+- 输入开头写着“知识库里还没有专讲他的卡片”时，没有这一节：按位置的手册教，这个英雄的技能、连招、出装一句都不要讲。
 
 # 判断双方强弱
 
@@ -515,6 +535,7 @@ class Said:
     stage: str | None = None
     act: str = ""  # of a call: the action alone, without the fact that set it off
     now: bool = False  # ...and whether it was one for this instant
+    cards: tuple[str, ...] = ()  # ...and the cards it rested on: an item named once in a game is not asked for again
 
 
 def due(g: float, said: list[Said]) -> Stage | None:
@@ -534,9 +555,11 @@ class Game:
     enemies: list[str]
     states: list[dict]  # {"t": video seconds, "g": game seconds, "m": match, "s": the short form}
     times: list[float] = field(default_factory=list)
+    seen: str | None = None  # the hero read off the screen. `hero` is the one the coach teaches: the player's word (a preset) when he gave one, else this
 
     def __post_init__(self) -> None:
         self.times = [x["t"] for x in self.states]
+        self.seen = self.seen or self.hero
 
     def at(self, t: float) -> int | None:
         """The last state at or before video time `t`."""
@@ -558,13 +581,7 @@ class Game:
 
 def role_of(hero: str | None) -> str | None:
     """The role the player's own list (kb/player.yaml) has the hero under."""
-    import yaml
-
-    from ..paths import ROOT
-
-    mine = ROOT / "kb" / "player.yaml"
-    pools = (yaml.safe_load(mine.read_text()) or {}).get("heroes") or {} if mine.exists() else {}
-    return next((r for r, names in pools.items() if hero and hero in (names or [])), None)
+    return next((r for r, names in K.pools().items() if hero and hero in names), None)
 
 
 def guess_role(video_id: str, hero: str | None) -> str | None:
@@ -572,8 +589,8 @@ def guess_role(video_id: str, hero: str | None) -> str | None:
     return library.load(video_id).role or role_of(hero)
 
 
-def load(video_id: str, role: str | None = None) -> Game:
-    """A video's `state.jsonl` as a game to coach."""
+def load(video_id: str, role: str | None = None, hero: str | None = None) -> Game:
+    """A video's `state.jsonl` as a game to coach. `hero`: the hero the player says he plays, when it is not to be the one read off the screen."""
     path = library.video_dir(video_id) / S.STORE
     if not path.exists():
         raise FileNotFoundError(f"{video_id}: no {S.STORE}; run `hok state {video_id}` first")
@@ -584,8 +601,41 @@ def load(video_id: str, role: str | None = None) -> Game:
     if not states:
         raise ValueError(f"{video_id}: {S.STORE} holds no state")
     first = states[0]["s"]
-    hero = (first.get("me") or {}).get("hero")
-    return Game(video_id, role or guess_role(video_id, hero), hero, [h["hero"] for h in first["allies"]], [h["hero"] for h in first["enemies"]], states)
+    seen = (first.get("me") or {}).get("hero")
+    return Game(video_id, role or guess_role(video_id, hero or seen), hero or seen, [h["hero"] for h in first["allies"]], [h["hero"] for h in first["enemies"]], states, seen=seen)
+
+
+def knows(game: Game) -> str:
+    """What the coach is told of its knowledge of the player's hero: how many cards, under what, or that there are none."""
+    if not game.hero:
+        return ""
+    cards = K.hero_cards(game.role, game.hero)
+    if not cards:
+        return f"知识库里还没有专讲{game.hero}的卡片：按{K.ROLE_NAME.get(game.role or '', '位置')}的手册教，他的技能、连招、出装不要讲。"
+    return f"知识库里专讲{game.hero}的卡片有 {sum(cards.values())} 张，在最前面“{K.HERO_HEAD}”一节（{'、'.join(f'{name} {n}' for name, n in cards.items())}）。"
+
+
+def shopping(game: Game, i: int, said: list[Said]) -> str:
+    """The request to speak of items, or "" when none is made. It is made while the player is dead and has not been spoken to since he died, the one stretch of a game he can shop in at ease, and only of his hero's own cards about items that no call of this game rested on yet.
+
+    The rules alone did not do it: of three deaths asked about under the 西施 preset, whose cards name items, one was answered with an item.
+    """
+    at = lambda k: game.states[k]  # noqa: E731
+    dead = lambda k: (at(k)["s"].get("me") or {}).get("alive") is False  # noqa: E731
+    if not game.hero or not dead(i):
+        return ""
+    points, index = K.hero_points(game.role, game.hero)
+    about = [c for ids in points if K.topic(index[ids[0]]) == GEAR for c in ids]
+    k = i
+    while k > 0 and dead(k - 1) and at(k - 1)["m"] == at(i)["m"]:
+        k -= 1
+    if any(x.stage is None and at(k)["g"] <= x.g < at(i)["g"] for x in said):  # he has been told something since he died: once is enough
+        return ""
+    told = sorted({c for x in said for c in x.cards if c in about})
+    left = [c for c in about if c not in told]
+    if not left:
+        return ""
+    return f"玩家阵亡了，这是他这一局里能安心买装备的空档。“{K.HERO_HEAD}”一节“{GEAR}”里讲出装的卡片：{' '.join(left)}。按规则里“按这个英雄教”一节逐张看条件，对得上的这一次就说。" + (f"这一局已经讲过、不要再讲的：{' '.join(told)}。" if told else "")
 
 
 def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, brief: Stage | None = None, mode: Mode = STANDARD) -> str:
@@ -595,7 +645,9 @@ def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, bri
     first = game.since(i, now["t"] - EVERY_S if since_t is None else since_t)
     role = K.ROLE_NAME.get(game.role or "", "位置未知")
     classed = lambda h: h + (f"（{'/'.join(H.classes(h))}）" if H.classes(h) else "")  # noqa: E731  the game's own list; a hero it does not have is named bare
-    lines = [f"对局：玩家用{game.hero or '未知英雄'}（{'，'.join([role, *H.classes(game.hero or '')[:1]])}）。我方：{'、'.join(map(classed, [*game.allies, game.hero or '']))}。敌方：{'、'.join(map(classed, game.enemies))}。"]
+    lines = [f"对局：玩家用{game.hero or '未知英雄'}（{'，'.join([role, *H.classes(game.hero or '')[:1]])}）。{knows(game)}我方：{'、'.join(map(classed, dict.fromkeys([*game.allies, game.hero or ''])))}。敌方：{'、'.join(map(classed, game.enemies))}。"]
+    if game.seen and game.hero and game.seen != game.hero:  # the player's word against the reader's: his stands, and the rows below are not left to contradict it unexplained
+        lines.append(f"战局里 me.hero 写的是画面上读到的{game.seen}；玩家说他用的是{game.hero}，按{game.hero}教。")
     named = now["s"].get("lane_names")  # the same all game: said once here, not on every row
     if named:
         river = {v["pit"]: k for k, v in (now["s"].get("river") or {}).items()}
@@ -625,6 +677,9 @@ def turn(game: Game, i: int, said: list[Said], since_t: float | None = None, bri
     if brief:
         how, where = ("怎么刷钱最快", f"“{mode.name}”和“阶段讲解”两节") if mode.gold_per_min else ("怎么打", "“阶段讲解”一节")
         lines += ["", f"这一次要写阶段讲解：「{brief.name}」。在 brief 里写这个阶段{game.hero or '这个英雄'}（{role}）{how}，最多 {BRIEF_MAX} 条，按规则里{where}；提醒照常决定。"]
+    shop = shopping(game, i, said)
+    if shop:
+        lines += ["", shop]
     return "\n".join(lines)
 
 
@@ -778,7 +833,7 @@ class Coach:
         if held:
             out |= {"held": held, "unsaid": whole}  # shown small on the page, so that what the coach kept to itself can be seen
         if speak:
-            said.append(Said(now["g"], whole, act=call, now=out["urgency"] == "now"))
+            said.append(Said(now["g"], whole, act=call, now=out["urgency"] == "now", cards=tuple(c for c in cited if c in index)))
         if stage:  # a point stands on a card of the guide, or it is not shown: the briefing is what the coaches taught
             kept = [{"text": text, "cards": [K.shown(index[c]) for c in ids if c in index]} for text, ids in points if text and any(c in index for c in ids)]
             out["brief"] = {"stage": stage.key, "name": stage.name, "points": kept, "dropped": sum(bool(text) for text, _ in points) - len(kept), "missing": str(a.get("missing") or "").strip()}

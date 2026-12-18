@@ -237,7 +237,7 @@ def cmd_coach(args) -> int:
 
     for meta in _resolve(args.ids, False):
         try:
-            game = agent.load(meta.id, args.role)
+            game = agent.load(meta.id, args.role, args.hero)
         except (FileNotFoundError, ValueError) as e:
             print(e)
             return 1
@@ -255,6 +255,25 @@ def cmd_coach(args) -> int:
         print(json.dumps(out, ensure_ascii=False, indent=1))
         if out.get("error"):
             return 1
+    return 0
+
+
+def cmd_presets(args) -> int:
+    """The page's presets, a role and a hero of the player's own list, with what the coach knows of each hero."""
+    from .coach import knowledge as K
+
+    found = K.presets()
+    if not found:
+        print("no heroes listed: copy kb/player.example.yaml to kb/player.yaml and list the heroes played on each role")
+        return 1
+    for p in found:
+        wide = 2 * len(p["name"]) - p["name"].count(" ")  # a Chinese character takes two columns
+        print(p["name"] + " " * max(1, 16 - wide) + f"{p['cards']:>3}  " + (" · ".join(f"{name} {n}" for name, n in p["topics"].items()) or "no card about this hero yet: the coach teaches the role"))
+    bare = [p["name"] for p in found if not p["cards"]]
+    print(f"\n{len(found) - len(bare)} of {len(found)} presets have cards about the hero." + (f" Without: {'、'.join(bare)}. A teaching video of the hero fills one (the hok-kb skill)." if bare else ""))
+    if args.all:
+        mine = {p["hero"] for p in found}
+        print("\ntaught and not on the list: " + ("、".join(f"{h} {sum(t.values())}" for h, t in K.taught().items() if h not in mine) or "none"))
     return 0
 
 
@@ -279,7 +298,7 @@ def cmd_judge(args) -> int:
         return 1
     for meta in metas:
         try:
-            rec = judge.Record.of(meta.id, args.role)
+            rec = judge.Record.of(meta.id, args.role, args.hero)
         except (FileNotFoundError, ValueError) as e:
             print(e)
             return 1
@@ -655,6 +674,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("ids", nargs="+")
             p.add_argument("--at", metavar="TIME", required=True, help="game time, such as 6:40")
             p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam"], help="the player's role, when the video is not tagged with one")
+            p.add_argument("--hero", help="the hero the coach teaches (a preset of the page: 中路 妲己), when it is not to be the one read off the screen")
             p.add_argument("--dry", action="store_true", help="print what the model would be sent, and do not call it")
             p.add_argument("--span", type=float, default=5.0, metavar="S", help="the model is given every state of this many seconds up to the moment (default 5)")
             p.add_argument("--brief", action="store_true", help="also ask for the briefing of the stage the moment is in: how the player's hero and role play it")
@@ -666,6 +686,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--every", type=float, default=5.0, metavar="S", help="seconds of game time between questions (default 5)")
             p.add_argument("--mode", default="coach", choices=["coach", "gold"])
             p.add_argument("--role", choices=["clash", "jungle", "mid", "farm", "roam"], help="the player's role, when the video is not tagged with one")
+            p.add_argument("--hero", help="the hero the coach teaches, when it is not to be the one read off the screen")
             p.add_argument("--tag", default="run", help="the run is saved beside the video as judge_<tag>.json (default run)")
             p.add_argument("--score", nargs="+", metavar="TAG", help="print the counts of runs already saved, summed over the videos named, and call no model")
         else:
@@ -703,6 +724,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--hero", action="append", help="hero it is about; repeat for several")
     p.add_argument("--show", action="store_true", help="print the text that would be stored and stop: look at what a web page gave before registering it")
     p.set_defaults(fn=cmd_text)
+
+    p = sub.add_parser("presets", help="the coach's presets (a role and a hero of kb/player.yaml) and how many cards it has about each hero")
+    p.add_argument("--all", action="store_true", help="also the heroes that have cards and are not on the player's list")
+    p.set_defaults(fn=cmd_presets)
 
     p = sub.add_parser("backup", help="pack kb/cards and kb/playbook into a dated file under data/kb_backups")
     p.set_defaults(fn=cmd_backup)

@@ -81,6 +81,9 @@
   .now-read { font-size: 12.5px; color: var(--dim); }
   .fact { color: var(--dim); font-weight: 500; }
   .gold { flex: none; padding: 8px 14px 10px; border-bottom: 1px solid var(--line); background: #1a1708; }
+  .hero { flex: none; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--dim); line-height: 1.5; }
+  .hero b { color: var(--text); font-weight: 600; }
+  .hero .none { color: #e0b050; }
   .gold[hidden] { display: none; }
   .gold-title { font-size: 12.5px; font-weight: 600; color: #e8c04a; display: flex; gap: 8px; align-items: baseline; }
   .gold-title span { color: var(--dim); font-weight: 400; }
@@ -130,7 +133,7 @@
 <header>
   <h1>HoK 教练<span id="modeTag">回放模式</span></h1>
   <label>对局 <select id="video"></select></label>
-  <label>位置 <select id="role"></select></label>
+  <label title="你这一局打什么位置、用哪个英雄。选了英雄，教练除了全局和这条路的打法，还按教学视频里专讲这个英雄的卡片来教：技能和连招、站位和团战、出装。英雄来自你自己的英雄表（kb/player.yaml）">预设 <select id="role"></select></label>
   <label title="教练按什么目标给建议。极速刷钱：一切围绕每分钟经济">模式 <select id="mode"></select></label>
   <label title="每次把上一次到这一次之间每一秒的战局都发给教练">每隔 <select id="every"><option value="3">3 秒</option><option value="5" selected>5 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="30">30 秒</option></select> 问一次，带上这几秒的全部战局</label>
   <label><input type="checkbox" id="coachOn" checked> 教练</label>
@@ -168,6 +171,7 @@
   </section>
   <section class="panel" id="coach">
     <div class="panel-head"><h2>教练</h2><span id="coachStats" class="dim"></span><span class="spacer"></span><label class="dim"><input type="checkbox" id="onlyCalls"> 只看提醒</label></div>
+    <div id="hero" class="hero" hidden></div>
     <div id="gold" class="gold" hidden></div>
     <div id="watch" class="watch" hidden></div>
     <div id="now" class="now idle"><div class="now-clock"></div><div class="now-call">选一局对局，按播放开始</div><div class="now-read"></div></div>
@@ -385,7 +389,8 @@ async function init() {
   st.videos = await (await fetch("/api/videos")).json();
   $("model").innerHTML = st.status.models.map(m => `<option value="${esc(m.id)}">${esc(m.id)} · ${esc(m.effort)}${m.signed_in ? "" : "（没登录）"}</option>`).join("");
   $("model").value = st.status.models.some(m => m.id === localStorage.getItem("hok.model")) ? localStorage.getItem("hok.model") : st.status.model;
-  $("role").innerHTML = `<option value="">没选</option>` + Object.entries(st.status.roles).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+  $("role").innerHTML = `<option value="">没选</option>` + Object.entries(st.status.roles).map(([k, v]) => `<optgroup label="${v}"><option value="${k}">${v} · 画面上的英雄</option>`
+    + (st.status.presets || []).filter(p => p.role === k).map(p => `<option value="${esc(p.key)}">${esc(p.name)}${p.cards ? ` · ${p.cards} 张` : " · 还没有卡片"}</option>`).join("") + `</optgroup>`).join("");
   try { live.info = await (await fetch("/api/live")).json(); } catch (e) {}
   fillGames();
   $("mode").innerHTML = Object.entries(st.status.modes).map(([k, m]) => `<option value="${k}">${esc(m.name)}</option>`).join("");
@@ -417,11 +422,28 @@ function fillGames() {  // the 对局 menu: the devices adb sees, then the recor
 
 // Live use: a device's screen in the player's place, and the game on it read as it is played.
 const isLive = () => $("video").value.startsWith("live:");
+// A preset is a role and, after a colon, a hero the player says he plays on it ("mid:妲己"); a role alone leaves the hero to what the screen shows.
+const preset = () => { const [role, hero] = $("role").value.split(":"); return { role: role || "", hero: hero || "" }; };
+const presetQuery = () => { const p = preset(); return (p.role ? `&role=${p.role}` : "") + (p.hero ? `&hero=${encodeURIComponent(p.hero)}` : ""); };
+const presetOf = (role, hero) => (st.status.presets || []).some(p => p.key === `${role}:${hero}`) ? `${role}:${hero}` : role || "";  // the preset of the hero on screen when he is one of the player's own, else the role
+function setPreset(value) {  // a value kept from before the list changed falls back to its role
+  const has = v => [...$("role").options].some(o => o.value === v);
+  $("role").value = has(value) ? value : has((value || "").split(":")[0]) ? value.split(":")[0] : "";
+}
+function showHero() {  // what the coach knows of the hero it teaches this game
+  const box = $("hero"), g = st.game, p = preset(), hero = p.hero || (g && (g.seen || g.hero)) || "", role = p.role || (g && g.role) || "";
+  box.hidden = !hero;
+  if (!hero) return;
+  const topics = Object.entries((st.status.taught || {})[hero] || {}), n = topics.reduce((a, [, k]) => a + k, 0), where = st.status.roles[role] || "位置没选";
+  const seen = g && g.seen && p.hero && g.seen !== p.hero ? ` · 画面上读到的是${esc(g.seen)}，按预设的${esc(p.hero)}教` : "";
+  box.innerHTML = `<b>${esc(hero)}</b> · ${esc(where)}` + (n ? ` · 英雄卡片 ${n} 张：${topics.map(([k, c]) => `${esc(k)} ${c}`).join(" · ")}`
+    : ` · <span class="none">知识库里还没有专讲${esc(hero)}的卡片，这一局只按${esc(where)}的打法教。补上这个英雄的教学视频就有了</span>`) + seen;
+}
 function clearGame() {
   st.game = null; st.times = []; st.idx = -1; st.lastTick = null; st.lastAsk = null; st.last = null; st.session = newSession();
   Object.keys(st.stats).forEach(k => st.stats[k] = 0);
   $("stream").innerHTML = ""; $("feed").innerHTML = "";
-  setNow(null); showBrief(null); showGold(null); showWatch(null); showStats(); drawMap(null);
+  setNow(null); showBrief(null); showGold(null); showWatch(null); showHero(); showStats(); drawMap(null);
 }
 async function enterLive() {
   video.pause(); hush();
@@ -430,7 +452,7 @@ async function enterLive() {
   localStorage.setItem("hok.video", $("video").value);
   live.on = { serial: $("video").value.slice(5), game: 0, status: null, busy: false, acting: false, shot: false };
   $("liveImg").removeAttribute("src");
-  $("role").value = localStorage.getItem("hok.role.live") || "";
+  setPreset(localStorage.getItem("hok.role.live") || "");
   clearGame(); notice("");
   $("now").querySelector(".now-call").textContent = "按「开始」读设备的屏幕";
   showLive();
@@ -498,8 +520,9 @@ async function liveTick() {  // twice a second: the states the page does not hav
       if (r.game !== L.game) {  // a match began: the coach starts afresh
         L.game = r.game;
         clearGame();
-        st.game = { id: "live", hero: r.hero, role: r.role, allies: r.allies, enemies: r.enemies, sites: live.info.sites, lanes: live.info.lanes, states: [] };
-        if (!localStorage.getItem("hok.role.live")) $("role").value = r.role || "";
+        st.game = { id: "live", hero: r.hero, seen: r.hero, role: r.role, allies: r.allies, enemies: r.enemies, sites: live.info.sites, lanes: live.info.lanes, states: [] };
+        if (!localStorage.getItem("hok.role.live")) setPreset(presetOf(r.role, r.hero));
+        showHero();
         if (r.from === 0) for (const x of r.states) { st.game.states.push(x); st.times.push(x.t); }
       } else if (st.game && r.from === st.game.states.length) for (const x of r.states) { st.game.states.push(x); st.times.push(x.t); }
     }
@@ -530,13 +553,13 @@ async function loadVideo(keepTime) {
   const id = $("video").value, v = st.videos.find(x => x.id === id);
   if (!v) return;
   localStorage.setItem("hok.video", id);
-  if (!keepTime) $("role").value = localStorage.getItem("hok.role." + id) ?? (v.role || "");
-  const role = $("role").value;
-  const r = await fetch(`/api/videos/${id}/states` + (role ? `?role=${role}` : ""));
+  if (!keepTime) setPreset(localStorage.getItem("hok.role." + id) ?? presetOf(v.role, v.hero));
+  const r = await fetch(`/api/videos/${id}/states?` + presetQuery().slice(1));
   if (!r.ok) { notice(esc((await r.json()).detail || "读不出这局的战局")); return; }
   const game = await r.json();
   if ($("video").value !== id) return;  // the menu moved on while this game was being fetched
   st.game = game;
+  showHero();
   if (v.deaths_read === false) notice(`这一局还没有读阵亡信息，教练分不清敌人是阵亡还是消失。运行：<code>uv run hok dead ${esc(id)} && uv run hok state ${esc(id)}</code>`);
   st.times = st.game.states.map(s => s.t);
   st.idx = -1; st.lastTick = null; st.lastAsk = null; st.last = null; st.session = newSession();
@@ -579,7 +602,7 @@ function loop() {
     drawMap(i >= 0 ? st.game.states[i].s : null);
     showGold(i >= 0 ? st.game.states[i] : null);
     showWatch(i >= 0 ? st.game.states[i] : null);
-    $("promptLink").href = `/api/coach/prompt?video_id=${st.game.id}&t=${t.toFixed(1)}&session=${st.session}&span_s=${$("every").value}&mode=${$("mode").value}&model=${encodeURIComponent($("model").value)}` + ($("role").value ? `&role=${$("role").value}` : "");
+    $("promptLink").href = `/api/coach/prompt?video_id=${st.game.id}&t=${t.toFixed(1)}&session=${st.session}&span_s=${$("every").value}&mode=${$("mode").value}&model=${encodeURIComponent($("model").value)}` + presetQuery();
     if (st.last) $("now").classList.toggle("stale", i >= 0 && st.game.states[i].g - st.last.g > 20);
   }
   const every = Number($("every").value);
@@ -600,7 +623,7 @@ async function ask(i, t, span) {
   const session = st.session;
   let r;
   try {
-    r = await (await fetch("/api/coach/tick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, video_id: st.game.id, t, role: $("role").value || null, span_s: span, mode: $("mode").value, model: $("model").value }) })).json();
+    r = await (await fetch("/api/coach/tick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, video_id: st.game.id, t, role: preset().role || null, hero: preset().hero || null, span_s: span, mode: $("mode").value, model: $("model").value }) })).json();
   } catch (e) { r = { error: "page", message: "连不上本地服务（hok serve 还开着吗？）", g: st.game.states[i].g, clock: clock(st.game.states[i].g) }; }
   st.busy = false;
   if (session !== st.session) return;  // another game was loaded meanwhile
@@ -808,7 +831,7 @@ function drawMap(s) {
 
 $("video").onchange = () => { if (isLive()) enterLive(); else { leaveLive(); loadVideo(); } };
 $("role").onchange = () => {
-  if (isLive()) { localStorage.setItem("hok.role.live", $("role").value); return; }  // the next question carries it
+  if (isLive()) { localStorage.setItem("hok.role.live", $("role").value); showHero(); return; }  // the next question carries it
   localStorage.setItem("hok.role." + $("video").value, $("role").value); loadVideo(true);
 };
 $("liveRecord").onchange = () => { if (live.on) live.on.touched = true; };

@@ -42,6 +42,17 @@ order and which parts exist.
   so, and `agent.lane_words` rewrites what the model wrote. As each stage of the game begins the coach also writes a briefing of
   how the player's hero and role play it; a point of it that rests on no card
   is dropped. What the coach knows of a hero comes from the cards only.
+  A preset (the page's 预设, `--hero`, `uv run hok presets`) is a role and a
+  hero of the player's own list (`kb/player.yaml`): the guide then opens with
+  that hero's cards from every guide, under what each is about
+  (`knowledge.digest`, `knowledge.topic`), and the rules have the coach teach
+  the hero: his position, his fights, his items as a card names them. The
+  preset's hero is the player's word and stands against the one read off the
+  screen. A hero with no cards has no section and the coach is told so: his
+  skills and items are never filled in from memory of the game, a teaching
+  video is what fills them. While the player is dead the coach is asked
+  about his hero's item cards outright (`agent.shopping`), each card once a
+  game: that is when he can shop, and the rules alone did not bring it up.
   A mode (`coach.agent.MODES`) is what the player wants out of the game: the
   standard one, and 极速刷钱 (`--mode gold`), in which every call is about
   making gold fastest against 1000 a minute. A mode adds a section to the

@@ -204,7 +204,7 @@ class Session:
         """The states of the game being played, from number `after` on; all of them when the page's game is not this one."""
         g, n = self.game, self.game_no
         start = max(0, after) if game_no == n else 0
-        return {"game": n, "hero": g.hero, "role": g.role, "allies": g.allies, "enemies": g.enemies, "from": start, "states": g.states[start : start + PAGE]}
+        return {"game": n, "hero": g.seen, "role": self.guess, "allies": g.allies, "enemies": g.enemies, "from": start, "states": g.states[start : start + PAGE]}  # the hero the screen showed and the role the player's list has him under: what a preset of the page says instead is the page's own
 
     def status(self) -> dict:
         engine = self.engine.status() if self.engine else {}
@@ -220,7 +220,7 @@ class Session:
             "took_ms": engine.get("took_ms"),
             "game": self.game_no,
             "states": len(self.game.states),
-            "hero": self.game.hero,
+            "hero": self.game.seen,
             "recording": self.recording.status() if self.recording is not None else None,
             "saved": self.saved,
             "error": self.error,

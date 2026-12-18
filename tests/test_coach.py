@@ -14,7 +14,7 @@ from hok.schema.knowledge import Card, Evidence
 
 def card(i: str, **kw) -> Card:
     ev = [Evidence(video_id="teach_a", t_start_s=83.4, t_end_s=90.0, quote="大龙刷新前三十秒要先清线")]
-    return Card(id=i, title=f"标题{i}", kind="rule", situation="大龙快刷新", advice="先清线再去河道", rationale=kw.pop("rationale", "有线权才打得了龙"), evidence=ev, **kw)
+    return Card(id=i, title=f"标题{i}", kind=kw.pop("kind", "rule"), situation="大龙快刷新", advice="先清线再去河道", rationale=kw.pop("rationale", "有线权才打得了龙"), evidence=ev, **kw)
 
 
 @pytest.fixture
@@ -27,9 +27,9 @@ def guide(monkeypatch, tmp_path):
     monkeypatch.setattr(P, "outline", lambda role: P.parse({"jungle": "title: 打野手册\nsources: jungle\n## 一、节奏\n> 两位教练说法不同\na-01 a-02\n## 英雄\na-03\na-04\n", "general": "title: 通用\nsources: all_roles\n## 空\n"}[role]))
     monkeypatch.setattr(P, "pool", lambda sources: (found, []))
     monkeypatch.setattr(P.library, "load", lambda v: (_ for _ in ()).throw(FileNotFoundError(v)))
-    K.digest.cache_clear()
+    K.forget()
     yield found
-    K.digest.cache_clear()
+    K.forget()
 
 
 def brief(g: int, enemy_x: float) -> dict:
@@ -66,13 +66,98 @@ def test_a_buff_is_the_junglers_a_laner_is_not_shown_one_among_his_sources_of_go
         assert words in A.RULES
 
 
-def test_the_guide_is_one_line_a_point_and_leaves_out_other_heroes(guide):
+def test_the_guide_is_one_line_a_point_opens_with_the_players_hero_and_leaves_out_other_heroes(guide):
     text, index = K.digest("jungle", "澜")
-    assert text.splitlines()[:5] == ["# 打野手册", "", "## 一、节奏", "（两位教练说法不同）", "[a-01] 标题a-01｜何时：大龙快刷新｜做：先清线再去河道｜因：有线权才打得了龙（同一点：a-02）"]
-    assert "[a-03]" in text and "a-04" not in text and sorted(index) == ["a-01", "a-02", "a-03"]
+    assert text.splitlines()[:7] == ["# 这一局的英雄：澜", "", "（教学视频里专讲澜的卡片，1 张，按讲的是什么分好了。）", "", "## 对线和清线", "[a-03] 标题a-03｜英雄：澜｜何时：大龙快刷新｜做：先清线再去河道｜因：有线权才打得了龙", ""]
+    assert text.splitlines()[7:12] == ["# 打野手册", "", "## 一、节奏", "（两位教练说法不同）", "[a-01] 标题a-01｜何时：大龙快刷新｜做：先清线再去河道｜因：有线权才打得了龙（同一点：a-02）"]
+    assert text.count("[a-03]") == 1 and "## 英雄" not in text  # his cards are in his own section, and nowhere twice
+    assert "a-04" not in text and sorted(index) == ["a-01", "a-02", "a-03"]
     assert K.digest("jungle", "澜")[0] == text  # the same text every time: the model's cache of it holds
-    assert "a-03" not in K.digest("jungle", None)[0]
+    assert "a-03" not in K.digest("jungle", None)[0] and K.digest("jungle", None)[0].startswith("# 打野手册")
+    assert K.digest("jungle", "刘备")[0] == K.digest("jungle", None)[0]  # a hero no video has taught has no section
+    assert (K.hero_cards("jungle", "澜"), K.hero_cards("jungle", "刘备"), K.hero_cards("jungle", None)) == ({"对线和清线": 1}, {}, {})
+    assert K.taught() == {"澜": {"对线和清线": 1}, "镜": {"对线和清线": 1}}
     assert K.shown(index["a-01"]) == {"id": "a-01", "title": "标题a-01", "advice": "先清线再去河道", "quote": "大龙刷新前三十秒要先清线", "by": "teach_a", "link": ""}
+
+
+def test_a_heros_section_draws_on_every_guide_and_files_each_card_under_what_it_is_about(guide, monkeypatch, tmp_path):
+    found = {
+        "b-01": card("b-01", heroes=["影"], roles=["clash"], kind="mechanic"),
+        "b-02": card("b-02", heroes=["影"], vs_heroes=["关羽"]),
+        "b-03": card("b-03", heroes=["影"], macro_actions=["team_fight", "protect_carry"]),
+        "b-04": card("b-04", heroes=["影"]),
+        "b-05": card("b-05", heroes=["影"]),
+        "b-06": card("b-06"),
+    }
+    found["b-01"].title, found["b-01"].situation, found["b-01"].advice = "一技能接大招", "技能都好了", "先一技能再开大"
+    found["b-03"].title, found["b-03"].situation, found["b-03"].advice = "团战从侧面进", "对面后排没人保", "绕到侧面再进场"
+    found["b-04"].title, found["b-04"].situation, found["b-04"].advice = "逆风先做布甲鞋", "被压制", "把鞋子补出来"
+    (tmp_path / "clash.outline.txt").write_text("")
+    outlines = {"jungle": "title: 打野手册\nsources: jungle\n## 一、节奏\nb-06 b-04\n", "clash": "title: 对抗路手册\nsources: clash\n## 英雄：影\nb-01\nb-02\nb-03\n## 不收录\nb-05 : 只是这一局的临场反应\n", "general": "title: 通用\nsources: all_roles\n## 空\n"}
+    monkeypatch.setattr(P, "outline", lambda role: P.parse(outlines[role]))
+    monkeypatch.setattr(P, "pool", lambda sources: (found, []))
+    K.forget()
+    text, index = K.digest("jungle", "影")
+    section = text.split("# 打野手册")[0].splitlines()
+    assert [x for x in section if x.startswith("#")] == ["# 这一局的英雄：影", "## 技能和连招", "## 团战和站位", "## 出装和铭文", "## 对位"]  # the headings sort the cards, in one order
+    assert section[section.index("## 技能和连招") + 1].startswith("[b-01] 一技能接大招｜位置：对抗路｜英雄：影｜")  # taught on another lane, and said so
+    assert section[section.index("## 出装和铭文") + 1].startswith("[b-04] 逆风先做布甲鞋｜英雄：影｜")  # from his own role's guide, wherever it was placed there
+    assert "b-05" not in text and "b-05" not in index  # what an outline left out stays out
+    assert "[b-06] 标题b-06" in text.split("# 打野手册")[1] and "b-04" not in text.split("# 打野手册")[1]  # the point's other card stays in its chapter, his own went to his section
+    assert K.hero_cards("jungle", "影") == {"技能和连招": 1, "团战和站位": 1, "出装和铭文": 1, "对位": 1} == K.hero_cards("clash", "影")
+    assert [K.topic(found[i]) for i in ("b-01", "b-02", "b-03", "b-04", "b-06")] == ["技能和连招", "对位", "团战和站位", "出装和铭文", "对线和清线"]
+    assert K.topic(card("c-01", rationale="x").model_copy(update={"title": "别急", "situation": "任何时候", "advice": "看小地图"})) == "其它"
+
+
+def test_a_preset_is_a_hero_of_the_players_own_list_on_his_role(guide, monkeypatch, tmp_path):
+    (tmp_path / "kb").mkdir()
+    (tmp_path / "kb" / "player.yaml").write_text("heroes:\n  jungle: [澜, 刘备]\n  mid: [妲己]\n  support: [瑶]\n", encoding="utf-8")
+    monkeypatch.setattr(K, "ROOT", tmp_path)
+    K.forget()
+    assert K.pools() == {"jungle": ("澜", "刘备"), "mid": ("妲己",)}  # a role the coach has no name for is not one
+    assert K.presets() == [
+        {"key": "jungle:澜", "role": "jungle", "hero": "澜", "name": "打野 澜", "cards": 1, "topics": {"对线和清线": 1}},
+        {"key": "jungle:刘备", "role": "jungle", "hero": "刘备", "name": "打野 刘备", "cards": 0, "topics": {}},  # offered all the same, and said to have no cards
+        {"key": "mid:妲己", "role": "mid", "hero": "妲己", "name": "中路 妲己", "cards": 0, "topics": {}},
+    ]
+    assert (A.role_of("刘备"), A.role_of("妲己"), A.role_of("瑶"), A.role_of(None)) == ("jungle", "mid", None, None)
+
+
+def test_the_coach_is_told_what_it_knows_of_the_heros_own_and_teaches_the_hero_the_player_names(guide):
+    g = game()
+    first = A.turn(g, 10, []).splitlines()[0]
+    assert first.startswith("对局：玩家用澜（打野，刺客）。知识库里专讲澜的卡片有 1 张，在最前面“这一局的英雄”一节（对线和清线 1）。我方：")
+    named = A.Game("pov_00000000", "jungle", "刘备", ["瑶"], ["李信"], g.states, seen="澜")  # the page's preset says 刘备, the screen showed 澜
+    told = A.turn(named, 10, []).splitlines()
+    assert told[0].startswith("对局：玩家用刘备（打野，战士）。知识库里还没有专讲刘备的卡片：按打野的手册教，他的技能、连招、出装不要讲。我方：瑶（辅助/法师）、刘备（战士）。")
+    assert told[1] == "战局里 me.hero 写的是画面上读到的澜；玩家说他用的是刘备，按刘备教。"
+    assert "me.hero 写的是" not in A.turn(g, 10, []) and g.seen == "澜"  # nothing to explain when the two agree
+    fixed, _ = A.Coach(client=object()).parts(named, 10, [])
+    assert "# 这一局的英雄" not in fixed.split(A.KB_HEAD)[1] and "# 按这个英雄教" in A.RULES and "“这一局的英雄”" in A.RULES  # the rules name the section by its own heading
+    assert A.Coach(client=object()).parts(g, 10, [])[0].split(A.KB_HEAD)[1].startswith(f"# {K.HERO_HEAD}：澜\n")
+
+
+def test_dead_and_not_yet_spoken_to_the_coach_is_asked_about_the_heros_items_each_card_once_a_game(guide, monkeypatch):
+    found = {"g-01": card("g-01", heroes=["澜"]), "g-02": card("g-02", heroes=["澜"]), "g-03": card("g-03", heroes=["澜"]), "g-04": card("g-04")}
+    for i, advice in (("g-01", "逆风先把鞋做出来"), ("g-02", "后期做出保命装")):
+        found[i].advice = advice
+    monkeypatch.setattr(P, "outline", lambda role: P.parse({"jungle": "title: 打野手册\nsources: jungle\n## 英雄：澜\ng-01\ng-02\ng-03\n## 节奏\ng-04\n", "general": "title: 通用\nsources: all_roles\n## 空\n"}[role]))
+    monkeypatch.setattr(P, "pool", lambda sources: (found, []))
+    K.forget()
+    g = game()
+    for x in g.states[50:70]:  # dead from 0:50 to 1:09
+        x["s"] = x["s"] | {"me": x["s"]["me"] | {"alive": False, "respawn_in_s": 20}}
+    asked = "玩家阵亡了，这是他这一局里能安心买装备的空档。“这一局的英雄”一节“出装和铭文”里讲出装的卡片：g-01 g-02。按规则里“按这个英雄教”一节逐张看条件，对得上的这一次就说。"
+    assert A.shopping(g, 55, []) == asked and A.turn(g, 55, []).endswith("\n\n" + asked)  # the last thing the coach reads
+    assert A.shopping(g, 55, [A.Said(20.0, "去河道")]) == asked  # what was said before he died does not count
+    assert A.shopping(g, 55, [A.Said(52.0, "复活后跟队友走")]) == ""  # told something since he died: once is enough
+    assert A.shopping(g, 55, [A.Said(52.0, "讲解", stage="lane")]) == asked  # a briefing is not a call
+    assert A.shopping(g, 55, [A.Said(20.0, "先把鞋做出来", cards=("g-01", "g-04"))]).startswith("玩家阵亡了") and "卡片：g-02。" in A.shopping(g, 55, [A.Said(20.0, "先把鞋做出来", cards=("g-01", "g-04"))])
+    assert A.shopping(g, 55, [A.Said(20.0, "先把鞋做出来", cards=("g-01", "g-04"))]).endswith("这一局已经讲过、不要再讲的：g-01。")
+    assert A.shopping(g, 55, [A.Said(10.0, "x", cards=("g-01",)), A.Said(20.0, "y", cards=("g-02",))]) == ""  # every item card has been used this game
+    assert A.shopping(g, 40, []) == "" and A.shopping(g, 75, []) == ""  # alive: no shop to stand in
+    assert A.shopping(A.Game("pov_00000000", "jungle", "镜", [], [], g.states), 55, []) == ""  # a hero with no card about items
+    assert "玩家阵亡了，这是他这一局里能安心买装备的空档" in A.RULES and A.GEAR in K.TOPICS  # the rules explain the request by its own words
 
 
 def test_the_coach_is_told_every_second_since_it_last_asked_never_after(guide):
@@ -88,7 +173,7 @@ def test_the_coach_is_told_every_second_since_it_last_asked_never_after(guide):
     assert "state-of-61" not in text and "这句还没说" not in text
     assert "- 0:30 去河道" in text and "（上一句是 1 秒前说的，不到 12 秒：除非是立刻要做的事（urgency 为 now），这一次不要开口）" in text
     assert "（上一句是 30 秒前说的）" in A.turn(g, i, said[:1])  # long enough ago: nothing is added
-    assert "玩家用澜（打野，刺客）。我方：瑶（辅助/法师）、澜（刺客/战士）。敌方：李信（战士）。" in text  # each hero with his class from the game's own list
+    assert "玩家用澜（打野，刺客）。" in text and "我方：瑶（辅助/法师）、澜（刺客/战士）。敌方：李信（战士）。" in text  # each hero with his class from the game's own list
     assert "现在的阶段：对线期前半（0:30 到 2:00）。这个阶段还没有讲解。" in text and "这一次要写阶段讲解" not in text
     taught = A.turn(g, i, [A.Said(25.0, "先清线\n再去河道", "lane"), A.Said(59.0, "回来清线"), A.Said(5.0, "出门的要点", "open")], brief=A.stage_at(60.0))
     assert "这个阶段你讲过的要点：\n- 先清线\n- 再去河道\n" in taught and "出门的要点" not in taught  # the briefing of this stage, not of the one before
@@ -139,7 +224,7 @@ def test_a_call_goes_out_cached_and_comes_back_checked(guide):
     assert (out["clock"], out["speak"], out["fact"], out["call"], out["urgency"]) == ("1:00", True, "小龙 10 秒后刷新", "清完中线去下河道", "soon")  # what happened, then what to do about it
     assert [c["id"] for c in out["cards"]] == ["a-01"] and out["unknown_cards"] == ["zz-99"]  # a card that is not in the guide is not shown as one
     assert out["usage"] == {"input": 400, "cache_read": 30000, "cache_write": 0, "output": 90} and out["cost_usd"] == round((400 * 4 + 90 * 20 + 30000 * 0.2) / 1e6, 5)
-    assert said == [A.Said(60.0, "小龙 10 秒后刷新，清完中线去下河道", act="清完中线去下河道")]  # what was said after this moment is forgotten on a jump back
+    assert said == [A.Said(60.0, "小龙 10 秒后刷新，清完中线去下河道", act="清完中线去下河道", cards=("a-01",))]  # what was said after this moment is forgotten on a jump back
     again = A.Coach(client, model="claude-opus-5-5").request(game(), game().at(81.0), said)
     assert again["system"] == [system] and "- 1:00 小龙 10 秒后刷新，清完中线去下河道" in again["messages"][0]["content"]
 
@@ -235,7 +320,7 @@ def test_a_gpt_model_is_asked_the_same_thing_through_its_own_sdk(guide):
     assert body["reasoning"] == {"effort": "low"} and body["text"]["format"] == {"type": "json_schema", "name": "coach_call", "schema": A.ANSWER, "strict": True}
     assert (out["call"], out["urgency"], [c["id"] for c in out["cards"]], out["unknown_cards"]) == ("清完中线去下河道", "soon", ["a-03"], ["zz-99"])
     assert out["usage"] == {"input": 60, "cache_read": 36900, "cache_write": 1040, "output": 70}  # what was read from the cache and written to it is inside input_tokens
-    assert out["cost_usd"] == round((60 * 2 + 70 * 10 + 36900 * 0.1 + 1040 * 2.5) / 1e6, 5) and said == [A.Said(60.0, "清完中线去下河道", act="清完中线去下河道")]
+    assert out["cost_usd"] == round((60 * 2 + 70 * 10 + 36900 * 0.1 + 1040 * 2.5) / 1e6, 5) and said == [A.Said(60.0, "清完中线去下河道", act="清完中线去下河道", cards=("a-03",))]  # with the cards of the guide it rested on, not the one that is no card
     assert coach.request(game(), 61, said)["prompt_cache_key"] == body["prompt_cache_key"]
     assert A.Coach(fake_gpt(refusal=True)[0]).tick(game(), 80.0, [])["error"] == "refusal"
     assert A.Coach(fake_gpt({"speak": True}, state="incomplete")[0]).tick(game(), 80.0, [])["message"] == "模型的回答读不出来（输出被截断）"

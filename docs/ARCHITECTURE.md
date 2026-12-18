@@ -799,6 +799,41 @@ What the model is given, and what it answers:
   line a card with its id, title, when, what and why, in the guide's order,
   without the quotes. Cards about a hero other than the player's are left out.
   23 000 to 55 000 characters, depending on the role.
+- **A preset is a role and a hero** (中路 妲己, 打野 刘备), from the player's own
+  list in `kb/player.yaml`; the page's menu offers each, with how many cards the
+  coach has about the hero (`uv run hok presets`). The player asked for it
+  (2026-12-18): not the lane's knowledge alone, but the hero's, "tricks
+  experience from professional", and advice on the hero's own position, fights
+  and items. The guide then opens with a section of the hero's own
+  (`knowledge.digest`): every card about playing him, from whichever guide
+  holds it, filed under what it is about (skills, lane, ganks, fights and
+  position, items, matchups; `knowledge.topic`, which sorts and adds nothing).
+  His cards are in that section only, and a card an outline left out stays out.
+  The rules (按这个英雄教) have a hero's card stand before the role's on the same
+  matter, a fight read with the hero's cards on position first, and items named
+  only as a card names them, with its condition, in a briefing or while the
+  player is dead and can shop. The preset's hero is the player's word: it
+  stands against the hero read off the screen (`Game.seen`), and the coach is
+  told when the two differ. A hero no video has taught has no section, the
+  first line of every question says so, and the coach teaches the role: on
+  2026-12-18 that was 14 of the 20 presets (all six junglers among them). A
+  teaching video of the hero is what fills one.
+  While the player is dead the coach is asked about items outright
+  (`agent.shopping`): the hero's item cards that no call of this game has
+  rested on yet are listed at the end of the question, until he has been told
+  something since he died. The rules alone had not done it: of the first three
+  deaths asked about under the 西施 preset, one was answered with an item.
+  Runs, all on the player's own game (as 妲己, and again under the 西施 preset),
+  24 questions to deepseek-flash: the opening briefing led with the hero's own
+  card; in fights the call was where to stand, resting on the hero's cards
+  ("靠鲁班身后，别站最前面"); a later briefing carried two of the hero's item
+  cards. The first scoring of a death not looked at before (13:01): under 西施
+  the call named the item a card gives against an assassin, with that
+  condition, the enemy's jungler being one (the first asking, 15 s earlier, was
+  answered and held back by the pause between calls, so it was asked again); as
+  妲己, whose one item card is about the first wave, the coach said nothing and
+  wrote that the card did not apply. One earlier call had dropped its card's
+  condition ("大后期").
 - The answer is JSON held to a schema: what matters most right now, whether to
   speak, the fact that set the call off (12 characters at most, or nothing),
   the call itself, which is an action (16 at most), how urgent, and the ids of
