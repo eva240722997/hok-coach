@@ -83,7 +83,7 @@ RIVER_HALF = 0.1  # x + y this close to 1 is the river: it runs corner to corner
 # so a player of either side sees his own red buff on the bottom side
 BUFFS = {"ally_buff_top": "ally_blue_buff", "ally_buff_bot": "ally_red_buff", "enemy_buff_top": "enemy_red_buff", "enemy_buff_bot": "enemy_blue_buff"}
 RIVER = {"beast": "小龙", "dragon": "大龙"}  # the gold icon is the Tyrant (暴君), the purple one the Overlord (主宰), in the words players use
-LANE_NAMES = ("发育路", "对抗路")  # the side lane on the Tyrant's side of the river, and the one on the Overlord's
+LANE_NAMES = ("发育路", "对抗路")  # the side lane on the Tyrant's side of the river, and the one on the Overlord's. The player's word, 2026-12-17: "发育路是金色小龙那一边 对抗路是紫色大龙那一边". Which side that is on the map differs from game to game and is read off the two icons, never taken as the upper or the lower. Four games: the gold icon was read on the same side all game, and each of the seven marksmen, of both teams, was seen during laning on that side's lane only
 CAMP_BACK_S = 70.0  # a small camp is back this long after it was taken (three games: 69 to 73 s from the reading that it went to the reading that it is back)
 BUFF_BACK_S = 90.0  # a buff (87 to 94 s)
 CAMPS_FIRST_S = 30.0  # every camp and buff first comes at this game time

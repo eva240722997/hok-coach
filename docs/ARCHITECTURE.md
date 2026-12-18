@@ -403,7 +403,14 @@ clean map as the reference, and rules over time.
   The pit with the gold icon holds the Tyrant (暴君, 小龙 to a player), the
   one with the purple icon the Overlord (主宰, 大龙). The fusion takes what
   most readings of a pit have said so far, and from the Tyrant's side names
-  the side lanes: the marksmen's lane (发育路) is beside it. The four buff
+  the side lanes: the marksmen's lane (发育路) is beside it, and the other
+  (对抗路) beside the Overlord, as the player has it ("发育路是金色小龙那一边
+  对抗路是紫色大龙那一边"). Which side of the map that is, is read in each game
+  and never taken as the upper or the lower; in the four games the seven
+  marksmen of both teams were seen during laning on the Tyrant's side lane
+  only. All four happen to have the Tyrant on the upper side: the other way
+  round is covered by a test and by the page's code run on a game with the
+  names turned over, not yet by a recorded game. The four buff
   markers are drawn alike, so red and blue go by the place: a player sees his
   own red buff on the bottom side of his jungle and the enemy's on the top
   side of theirs. That was settled by looking at each buff in the main view
