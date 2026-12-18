@@ -1501,22 +1501,109 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
 
 ## 9. Live use
 
-The engine is the same; live adds a screen source and a latency budget: rule
-triggers answer instantly, a model call every 10-20 s or on events takes a
-second or two. What stands between the recorded pipeline and live use: there
-is no screen source; `hok hud` and `hok map` read a whole file and settle
-some things with hindsight (the timeline fit, the cleaning of the HUD
-numbers), so each needs a form that works frame by frame; and the readers'
-speed is only partly known (re-reading the minimap of a 16-minute game at one
-frame a second took 40 s on this Mac, the HUD readers have not been timed). It reads the mirrored screen only and speaks advice; it never
-touches the game or its inputs.
+Live use is the recorded pipeline with two parts changed: the pictures come from
+a device's screen instead of a file (`hok.live.screen`), and the readers take
+them one at a time instead of a whole video (`hok.live.engine`). The fusion
+(`state.Fuser`), the coach, its page and its voice are the same ones. It reads
+the screen and speaks advice; nothing in it can touch the device, the game or
+its inputs.
+
+**The source.** A phone or tablet that adb sees (a cable with USB debugging,
+or wireless debugging). Its screen is read the way scrcpy reads it: scrcpy's
+server file is copied to the device, started there, and sends the screen as
+H.264 over adb. It is started with `control=false audio=false power_on=false`:
+no channel that could carry a touch or a key is opened, no sound is taken, the
+device is not woken (a test holds these three). Each packet is decoded as it
+arrives (PyAV), at most 1920 px on the long side and 10 pictures a second; a
+still screen sends none. scrcpy says of its own protocol that it changes
+without notice, so the reader is written against versions 4 and 5 and refuses
+another. On the Galaxy Tab S8+ (2800x1752, sent as 1920x1200) the first
+picture came 0.54 s after asking, and after stopping nothing is left running
+on the device or forwarded on the Mac. A recording is made by scrcpy itself,
+with `--no-control --no-audio --no-window --no-power-on --record`, and goes
+into the library as one of the player's own games with the source
+`adb:<serial>`.
+
+**Where the HUD is.** The recorded pipeline finds the HUD of each video by
+looking at the whole of it (36 frames for the clock and counts, a death for
+the portraits). Live, that is not searched for as the game runs: the places
+come from a `Profile`, taken from the newest recording *of the same device*
+that the recorded pipeline has read, and scaled when the live pictures have
+the same shape at another size. So **the first game on a device is recorded
+and not coached**; processing that recording is also the readers' test on the
+device's layout (a tablet's 16:10 screen has not been read yet: every sample
+so far is 16:9).
+
+**What hindsight did, and what replaces it.** One picture every half second,
+one state every second, each from that picture and earlier ones only.
+
+| The recorded pipeline | Live |
+|---|---|
+| Game time fitted to the whole video | The clock on screen, plus the part of a second: `t - clock` of the last minute's readings, less half a second. Three agreeing readings before it is believed; a clock gone back more than 5 s is another match; unread for 10 s is no game |
+| Score and K/D/A cleaned over the game | A new value counts on its second reading in a row (a second late), and never goes down on one reading |
+| A gold reading that is a digit slip is dropped by its neighbours on both sides | A reading waits for the three after it: the gold of a state is 1.5 s old. The readings made before the clock was believed are kept and counted, or the 300 a game starts with is lost |
+| The clean map is the median of the whole game | The median of the game so far; no place is read in the first 20 s |
+| A tower's reading counts between two frames that showed its place | The towers are read a second late for that |
+| A panel over the portraits, a greyed teammate: judged against the portraits' usual look over the game | Against their usual look so far |
+| Whose portrait each place of the teammates' row holds | Settled after 40 pictures with nobody dead; until then deaths are not followed |
+| The ten heroes off the last frame of the loading screen | Every look at the loading screen votes, seat by seat (a single look left a hero unread in 10 of 48 on one game, and got one wrong in one of the last, as the screen faded). A game joined after its loading screen has no heroes |
+| The player's respawn countdown, the cooldowns (a sweep of the video with text recognition) | Not read. The player is dead from the step of his deaths in the K/D/A until his own marker is on the minimap twice running (while dead it was read in 3 of 159 pictures, never twice running; after his return within 1.5 s in all eight deaths) |
+
+**Checked** by reading the three sample games the live way
+(`uv run python -m hok.live.engine <id>`: the file's pictures twice a second,
+nothing from later) and putting every state beside the recorded pipeline's
+state of the same second (2 706 seconds in all, 2026-12-17). This compares
+the two ways of reading, not either with the truth:
+
+| | 澜 | 莱西奥 | 李白 |
+|---|---|---|---|
+| Game time, worst difference | 0.02 s | 0.21 s | 0.17 s |
+| A hero's place the same, where both give one | 100% of 6 872 | 99.6% of 7 893 | 100% of 7 578 |
+| Enemies dead, teammates dead | 100%, 100% | 100%, 100% | 100%, 100% |
+| The player alive | 99.7% | 99.4% | 98.6% |
+| Score (a second late at each kill) | 97.0% | 98.3% | 97.4% |
+| Towers down | 98.1% | 99.1% | 99.0% |
+| Towers low | 95.8% | 99.3% | 98.0% |
+| Camps up | 98.6% | 98.8% | 98.8% |
+| River monsters (nothing in the first 20 s) | 94.9% | 94.9% | 96.9% |
+| Earned at the end, live and recorded | 14 758, 14 758 | 13 790, 13 790 | 10 932, 10 935 |
+| Events, whatever their second: live, recorded, in both | 304, 304, 303 | 342, 344, 340 | 316, 317, 316 |
+
+A tower's fall is seen about 4 s later than in the recorded reading, and the
+player counts as dead a second or two longer. A whole game is read in about
+105 s on this Mac, 0.11 s for each second of play; a look at the loading
+screen takes 0.1 to 0.7 s.
+
+**Not checked.** A game on the tablet, read live or recorded: none has been
+played yet. How late a picture is by the time it is read (the first one took
+0.54 s to arrive; that includes starting the server). Recording and watching
+one device at the same time (two encoders). A device turned while it is
+watched, and a pulled cable, beyond the made-up device of the tests. The
+voice during a live game.
+
+**The session and the page** (`hok.live.session`, `hok.web`). The 对局 menu
+lists the devices under 实时. Choosing one puts its screen in the player's
+place; 开始 watches it, 录下来 also records it, 停止 ends both and puts the
+recording into the library with the commands to run on it. The states arrive
+as they are made and feed the same stream, map and coach as a recorded game's;
+the coach is asked with the time of the newest state. A device's screen can
+show anything on the device, so starting, stopping and the picture are refused
+to any page not opened on this machine (by the name the page was reached
+through; `hok serve --live-lan` opens them to the home network) and to another
+site's page in this machine's browser. The page keeps the display awake while
+a game is read: a browser slows a page that is not shown, and the coach with
+it.
+
+Loading PyAV beside OpenCV prints a warning that two copies of libavdevice
+define the same classes. Neither copy's device capture is used.
 
 Clause 6.4(6) of Tencent's game licence bans playing through third-party
 software that Tencent did not make or authorise, with no exception for
 advice-only tools. Enforcement is aggressive: in September 2026 a phone running
 the Doubao assistant drew a "third-party assist tool" ban with its agent
-switched off. So live use in ranked play risks the account. Recorded review has
-no such problem, and practice or custom matches are the place to try live mode.
+switched off. So live use in ranked play risks the account, and USB debugging
+being on is itself something a game can see. Recorded review has no such
+problem, and practice or custom matches are the place to try live mode.
 
 ## 10. Build order
 
@@ -1529,7 +1616,7 @@ no such problem, and practice or custom matches are the place to try live mode.
 | 4 | Remaining HUD + events | Gold, K/D/A, cooldowns, kills and objectives in the event log. Built: score, K/D/A, gold, and from them the times of every kill, death and assist of the player; the ten heroes; the player's respawn times; cooldowns on the global client; who is dead and for how long, off the portraits beside the minimap (`hok dead`, added 2026-12-16 when the coach was seen taking dead enemies for missing ones); the river monsters and buffs by name, and a countdown over a river icon no longer read as the monster (2026-12-17). **Stopped here by the user's decision (2026-12-16):** pop-up text, scoreboard details, shop and end screen are not built |
 | 5 | Main view + fusion | Fusion of what is read into one GameState: hidden-enemy belief and lane state from the minimap. Built: `uv run hok state <id>` (`hok.state`) writes `state.jsonl`, one GameState a second, from `hud.json`, `minimap.json`, `timers.json` and the roster; `--at 6:40` prints one in a few lines. A state holds only what was read at its moment or before (an enemy off the map keeps its last place and the age of the sighting; a tower is down after five readings in a row, about 4 s after it fell; where the reader names one hero at two places the one beside its last place is taken, and a jump across the map counts once it is seen twice, which removed every there-and-back flicker in the three games and left 22, 87 and 34 jumps of a tracked hero to somewhere other than its base, unexplained; a countdown beside a camp or a pit counts once two readings fall by as much as the clock moved, after which the 24 countdowns believed in one game are the 24 of the reader's own summary, each within 2 s), except that the clock, score, K/D/A and gold are the readers' cleaned values and the game clock comes from a timeline fitted to the whole video. Checked against the readers' own outputs on the three games that have both readings: the kill events equal the final score and the player's own kills and deaths in all three (36-12, 22-10, 23-23), and the eleven tower falls of one game sit at the reader's own times. Not checked against hand-labelled frames. Lanes and pits are named as the minimap draws them (top, bot): the side, and so which is the clash lane, is not read. **Not built by the user's decision (2026-12-16):** health, mana, levels and anything read from the main view |
 | 6 | Pro cases + review mode | Review report on one of your own games. Built ahead of it, at the user's request (2026-12-16): the coach in replay mode, section 7 |
-| 7 | Live | Spoken calls in a practice match |
+| 7 | Live | Spoken calls in a practice match. Built (2026-12-17, section 9): a device's screen as the source, watched only; the readers a picture at a time, agreeing with the recorded pipeline on the three sample games; the session, `hok live` and the page's 实时 source with recording. Not done: a game on the user's tablet, which first has to be recorded and read once |
 
 Step 2 comes early on purpose: it gives you something to study after a few
 videos, and it only needs the clock from step 1 to pin advice to game time.
@@ -1556,6 +1643,7 @@ those parts of the screen; they are a record of what is there, not a plan.
 | Knowledge base | YAML files in `kb/` | Readable and diffable by hand |
 | Reasoning | For the coach, OpenAI API (`openai` SDK, Responses) by default or Claude API (`anthropic` SDK); prompt caching, JSON held to a schema | Sections 6.3 and 7 |
 | Coach's page | FastAPI and uvicorn on 127.0.0.1, one HTML file, no build step | `hok.web` |
+| A device's screen | adb and scrcpy's server, started for watching only; PyAV decodes the H.264 as it arrives | `hok.live.screen`; scrcpy 4 and 5 |
 | Reference data | Official hero, item and spell lists and avatars (`hok assets`); `kb/heroes.csv` maps them to global-version names | 140 heroes, 115 items, 12 spells, 140 avatars, 32 global icons that differ |
 
 ## 12. Prior art

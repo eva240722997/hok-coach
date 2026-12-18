@@ -56,6 +56,20 @@ order and which parts exist.
   with `ELEVENLABS_API_KEY`, the browser's own voice without it): the line in
   large type only, its explanation when 读解释 is ticked, never a briefing.
   ElevenLabs is paid by the character, so the same care goes for its tests.
+- Live use (`hok.live`, `docs/ARCHITECTURE.md` section 9): `uv run hok live`
+  lists the phones and tablets adb sees, `hok live record` records one's
+  screen into the library, and the page's 对局 menu has them under 实时. The
+  screen is watched and never touched: `screen.ARGS` starts scrcpy's server
+  with no control channel, no sound and no wake-up, and a test holds that.
+  The readers work a picture at a time (`live.engine`), each state from that
+  picture and earlier ones only. Where the HUD sits comes from a recording of
+  the same device that the recorded pipeline has read, so a new device's
+  first game is recorded and read, not coached. A change to the engine is
+  checked by reading a sample game the live way beside its `state.jsonl`
+  (`uv run python -m hok.live.engine <id> --out ...`), and the figures in
+  section 9 are redone. Starting, stopping and the screen's picture are for
+  the machine the server runs on (`server.LOCAL`); do not loosen that without
+  the user asking.
 - Teaching videos are the knowledge base, not test material for the readers:
   `uv run hok subs <id>` reads the burned-in subtitles into `transcript.json`,
   `uv run hok script <id>` prints it, cards are written from it by the rules in
@@ -127,7 +141,9 @@ order and which parts exist.
 
 - Screen and audio only. No reading the game's memory, network traffic or files,
   and nothing that sends input to the game.
-- Recorded video is the target. Live use is a later step, advice only.
+- Recorded video is where the readers are made and scored. Live use reads a
+  device's screen and speaks advice, nothing more; in ranked play it risks the
+  account, so it is tried in practice and custom matches.
 - Videos are the user's study material: keep them local, never publish them or
   anything cut from them.
 

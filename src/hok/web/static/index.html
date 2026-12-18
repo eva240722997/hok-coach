@@ -35,6 +35,19 @@
   .dim { color: var(--dim); font-size: 12px; }
   .stage { flex: none; display: flex; gap: 10px; justify-content: center; width: 100%; min-height: 0; aspect-ratio: 25.4 / 9; max-height: 46vh; }  /* a 16:9 video and a square map side by side */
   video { flex: 0 1 auto; min-width: 0; height: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; border: 1px solid var(--line); }
+  .live { flex: 0 1 auto; min-width: 0; height: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; border: 1px solid var(--line); position: relative; overflow: hidden; }
+  .live[hidden] { display: none; }
+  .live img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .live img:not([src]) { visibility: hidden; }
+  .live-help { position: absolute; inset: 0 0 46px 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 18px 28px; color: #c5cfdb; font-size: 14px; line-height: 1.75; background: #000a; }
+  .live-help:empty { display: none; }
+  .live-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center; padding: 8px 10px; background: linear-gradient(transparent, #000d 45%); }
+  .live-bar label { color: var(--text); font-size: 12.5px; display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .live-bar .chip { background: #0d1016cc; color: var(--text); white-space: normal; }
+  .live-bar .chip.rec::before { content: "● "; color: var(--now); }
+  button.go { background: var(--accent); color: #0d1016; border: 0; border-radius: 6px; padding: 5px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  button.go.stop { background: var(--now); }
+  button.go:disabled { opacity: 0.5; cursor: default; }
   .mapbox { flex: 0 1 auto; min-width: 0; height: 100%; aspect-ratio: 1; position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
   .mapbox canvas { width: 100%; height: 100%; display: block; }
   .maplabel { position: absolute; left: 8px; top: 6px; font-size: 11px; color: var(--dim); }
@@ -103,7 +116,7 @@
 </head>
 <body>
 <header>
-  <h1>HoK 教练<span>回放模式</span></h1>
+  <h1>HoK 教练<span id="modeTag">回放模式</span></h1>
   <label>对局 <select id="video"></select></label>
   <label>位置 <select id="role"></select></label>
   <label title="教练按什么目标给建议。极速刷钱：一切围绕每分钟经济">模式 <select id="mode"></select></label>
@@ -121,6 +134,16 @@
   <section>
     <div class="stage">
       <video id="player" controls preload="metadata"></video>
+      <div id="live" class="live" hidden>
+        <img id="liveImg" alt="">
+        <div id="liveHelp" class="live-help"></div>
+        <div class="live-bar">
+          <span id="liveState" class="chip">没在读</span>
+          <span class="spacer"></span>
+          <label title="同时把屏幕录进库里。一台新设备的第一局要录下来：处理完这局录像，才知道它的界面位置，之后的对局才能实时读"><input type="checkbox" id="liveRecord"> 录下来</label>
+          <button id="liveGo" class="go">开始</button>
+        </div>
+      </div>
       <div class="mapbox"><canvas id="map" width="520" height="520"></canvas><div class="maplabel">读到的战局</div><div class="maplabel dead" id="deadInfo"></div></div>
     </div>
     <div class="panel stream">
@@ -144,6 +167,7 @@ const URG = { now: "立刻", soon: "马上", info: "留意" };
 const MAX_ROWS = 400;
 const st = { status: null, videos: [], game: null, times: [], idx: -1, lastTick: null, lastAsk: null, busy: false, session: "", last: null,
              stats: { calls: 0, quiet: 0, skipped: 0, latency: 0, answered: 0, cost: 0, read: 0, fresh: 0, voice: 0 }, voice: null };
+const live = { info: { ok: false, devices: [], here: false, session: null }, on: null, lock: null, told: null };  // what the server says of devices; the device chosen in the menu ({ serial, game, status, busy, acting, shot }); the screen's wake lock; the recording already reported
 const speech = { token: 0, stop: null, saved: null, told: "" };  // what is being said now, the game's own volume while it is turned down, and the last trouble that was reported
 const video = $("player");
 
@@ -240,7 +264,8 @@ async function init() {
   $("model").innerHTML = st.status.models.map(m => `<option value="${esc(m.id)}">${esc(m.id)} · ${esc(m.effort)}${m.signed_in ? "" : "（没登录）"}</option>`).join("");
   $("model").value = st.status.models.some(m => m.id === localStorage.getItem("hok.model")) ? localStorage.getItem("hok.model") : st.status.model;
   $("role").innerHTML = `<option value="">没选</option>` + Object.entries(st.status.roles).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
-  $("video").innerHTML = st.videos.map(v => `<option value="${v.id}" ${v.ready ? "" : "disabled"}>${esc(v.hero || "?")} · ${esc(v.title.slice(0, 44))}${v.ready ? "" : "（还没处理）"}</option>`).join("");
+  try { live.info = await (await fetch("/api/live")).json(); } catch (e) {}
+  fillGames();
   $("mode").innerHTML = Object.entries(st.status.modes).map(([k, m]) => `<option value="${k}">${esc(m.name)}</option>`).join("");
   $("mode").value = st.status.modes[localStorage.getItem("hok.mode")] ? localStorage.getItem("hok.mode") : "coach";
   $("every").value = localStorage.getItem("hok.every") || String(st.status.every_s);
@@ -257,10 +282,130 @@ async function init() {
   $("coach").classList.toggle("only-calls", $("onlyCalls").checked);
   const ready = st.videos.filter(v => v.ready);
   signInNotice();
+  const want = localStorage.getItem("hok.video") || "", watched = live.info.session && live.info.session.screen.state === "on" ? "live:" + live.info.session.serial : null;
+  const device = [watched, want].find(x => x && x.startsWith("live:") && live.info.devices.some(d => d.ready && "live:" + d.serial === x));  // a screen that is being watched comes first; else the device chosen last time, if it is there
+  if (device) { $("video").value = device; await enterLive(); return; }
   if (!ready.length) { notice(`库里还没有处理好的对局。先运行：<code>${esc((st.videos[0] || { todo: ["uv run hok get <链接> --kind my_game"] }).todo.join(" && "))}</code>`); return; }
-  const want = localStorage.getItem("hok.video");
   $("video").value = (ready.find(v => v.id === want) || ready[0]).id;
   await loadVideo();
+}
+
+function fillGames() {  // the 对局 menu: the devices adb sees, then the recorded games
+  const keep = $("video").value;
+  const devices = live.info.devices.map(d => `<option value="live:${esc(d.serial)}" ${d.ready ? "" : "disabled"}>${esc(d.model)}${d.ready ? (d.known ? "" : "（第一局要先录下来）") : `（${esc(d.state)}：看设备上的提示）`}</option>`).join("");
+  const games = st.videos.map(v => `<option value="${v.id}" ${v.ready ? "" : "disabled"}>${esc(v.hero || "?")} · ${esc(v.title.slice(0, 44))}${v.ready ? "" : "（还没处理）"}</option>`).join("");
+  $("video").innerHTML = (devices ? `<optgroup label="实时 · 设备的屏幕">${devices}</optgroup>` : "") + `<optgroup label="录像">${games}</optgroup>`;
+  if ([...$("video").options].some(o => o.value === keep)) $("video").value = keep;
+}
+
+// Live use: a device's screen in the player's place, and the game on it read as it is played.
+const isLive = () => $("video").value.startsWith("live:");
+function clearGame() {
+  st.game = null; st.times = []; st.idx = -1; st.lastTick = null; st.lastAsk = null; st.last = null; st.session = newSession();
+  Object.keys(st.stats).forEach(k => st.stats[k] = 0);
+  $("stream").innerHTML = ""; $("feed").innerHTML = "";
+  setNow(null); showBrief(null); showGold(null); showStats(); drawMap(null);
+}
+async function enterLive() {
+  video.pause(); hush();
+  video.removeAttribute("src"); video.load();
+  video.hidden = true; $("live").hidden = false; $("modeTag").textContent = "实时模式";
+  localStorage.setItem("hok.video", $("video").value);
+  live.on = { serial: $("video").value.slice(5), game: 0, status: null, busy: false, acting: false, shot: false };
+  $("liveImg").removeAttribute("src");
+  $("role").value = localStorage.getItem("hok.role.live") || "";
+  clearGame(); notice("");
+  $("now").querySelector(".now-call").textContent = "按「开始」读设备的屏幕";
+  showLive();
+  await liveTick();
+}
+function leaveLive() {
+  if (!live.on) return;
+  const s = live.on.status;
+  live.on = null; awake(false);
+  video.hidden = false; $("live").hidden = true; $("modeTag").textContent = "回放模式";
+  if (s && s.screen.state === "on") notice(`${esc(s.model || s.serial)} 的屏幕还在被读${s.recording && s.recording.on ? "、被录" : ""}。回到对局菜单里的这台设备，按「停止」。`);
+}
+async function awake(on) {  // the display kept on while a game is read: a page that is not shown is slowed down by the browser, and the coach with it
+  try {
+    if (on && !live.lock && navigator.wakeLock && document.visibilityState === "visible") { live.lock = await navigator.wakeLock.request("screen"); live.lock.addEventListener("release", () => { live.lock = null; }); }
+    else if (!on && live.lock) { const l = live.lock; live.lock = null; await l.release(); }
+  } catch (e) {}
+}
+function reported(saved) {  // what became of a recording, said once
+  if (!saved || live.told === JSON.stringify(saved)) return;
+  live.told = JSON.stringify(saved);
+  notice(saved.id ? `录像进库了（${esc(saved.title)}，${clock(saved.duration_s || 0)}）。接着在终端运行，读完它，这台设备之后的对局就能实时读：<code>${esc(saved.todo.join(" && "))}</code>` : esc(saved.message || "没有录到画面"));
+}
+function showLive() {
+  const L = live.on;
+  if (!L) return;
+  const s = L.status, mine = !!s && s.serial === L.serial, on = mine && s.screen.state === "on", here = live.info.here;
+  const dev = live.info.devices.find(d => d.serial === L.serial) || {};
+  const go = $("liveGo");
+  go.textContent = L.acting ? (on ? "正在停…" : "正在连…") : on ? "停止" : "开始";
+  go.classList.toggle("stop", on); go.disabled = !here || L.acting || (!on && !dev.ready);
+  $("liveRecord").disabled = on || !here;
+  if (on) $("liveRecord").checked = !!s.recording;
+  else if (!L.touched) $("liveRecord").checked = dev.known === false;  // a device whose screen is not known yet: its first game is to be recorded
+  let chip = "没在读", help = "";
+  if (!on) {
+    help = !here ? "实时画面只能在运行教练的这台电脑上开关和观看。在这里仍然看得到读出的战局和教练的话。"
+      : mine && s.screen.state === "lost" ? esc(s.screen.error || "画面断了") + "<br>接好线，再按「开始」。"
+      : !dev.ready ? "adb 现在看不到这台设备：接上线，打开 USB 调试。"
+      : dev.known ? "按「开始」读这台设备的屏幕。只是看：不碰设备，不取声音。<br>在加载画面之前开始，教练才知道这局的十个英雄。"
+      : "这台设备的界面位置还没学过，所以第一局只录不教：<br>勾着「录下来」按「开始」，打一局人机或训练营，打完按「停止」。<br>录像进库后按提示处理完，下一局起就能实时读。";
+    if (mine && s.screen.state === "lost") chip = "断了";
+  } else {
+    const reading = s.reading === "loading" ? "读取器加载中" : s.reading === "no-profile" ? "只看画面：这台设备的界面位置还没学过" : s.reading === "failed" ? "读不了：" + (s.error || "")
+      : s.why === "shape" ? "画面的形状和学过的那局不一样（设备转过来了？）" : s.why === "no-game" ? "没看到对局" + (s.heroes ? "，十个英雄已经读到" : "，等加载画面") : `正在读 · ${s.hero || "英雄没读到"}${s.deaths ? "" : " · 阵亡信息还在认队友"}`;
+    chip = `${s.screen.size ? s.screen.size.join("×") + " · " : ""}${s.screen.fps} 帧/秒 · ${reading}` + (s.recording && s.recording.on ? ` · 录制 ${clock(s.recording.seconds)}` : "");
+    if (s.recording && !s.recording.on && s.recording.said) chip += " · 录制停了：" + s.recording.said;
+  }
+  $("liveState").textContent = chip; $("liveState").classList.toggle("rec", !!(on && s.recording && s.recording.on));
+  $("liveHelp").innerHTML = help;
+  if (mine) reported(s.saved);
+  awake(on);
+}
+async function liveTick() {  // twice a second: the states the page does not have yet, and how the watching goes
+  const L = live.on;
+  if (!L || L.busy) return;
+  L.busy = true;
+  try {
+    const have = st.game && st.game.id === "live" ? st.game.states.length : 0;
+    const r = await (await fetch(`/api/live/states?game=${L.game}&after=${have}`)).json();
+    if (live.on !== L) return;
+    L.status = r.session;
+    if (r.session && r.session.serial === L.serial && r.game > 0) {
+      if (r.game !== L.game) {  // a match began: the coach starts afresh
+        L.game = r.game;
+        clearGame();
+        st.game = { id: "live", hero: r.hero, role: r.role, allies: r.allies, enemies: r.enemies, sites: live.info.sites, lanes: live.info.lanes, states: [] };
+        if (!localStorage.getItem("hok.role.live")) $("role").value = r.role || "";
+        if (r.from === 0) for (const x of r.states) { st.game.states.push(x); st.times.push(x.t); }
+      } else if (st.game && r.from === st.game.states.length) for (const x of r.states) { st.game.states.push(x); st.times.push(x.t); }
+    }
+  } catch (e) { L.status = null; }
+  L.busy = false;
+  showLive();
+}
+function liveShot() {  // the screen's picture, four times a second, one request at a time
+  const L = live.on;
+  if (!L || L.shot || !live.info.here || !L.status || L.status.serial !== L.serial || L.status.screen.state !== "on" || document.visibilityState !== "visible") return;
+  L.shot = true;
+  const img = new Image();
+  img.onload = () => { if (live.on === L) $("liveImg").src = img.src; L.shot = false; };
+  img.onerror = () => { L.shot = false; };
+  img.src = "/api/live/frame.jpg?" + Date.now();
+}
+async function refreshDevices() {  // a device plugged in or pulled while the page is open
+  if (document.activeElement === $("video") || document.visibilityState !== "visible") return;
+  try {
+    const info = await (await fetch("/api/live")).json();
+    const changed = JSON.stringify(info.devices) !== JSON.stringify(live.info.devices);
+    live.info = info;
+    if (changed) { fillGames(); showLive(); }
+  } catch (e) {}
 }
 
 async function loadVideo(keepTime) {
@@ -271,7 +416,9 @@ async function loadVideo(keepTime) {
   const role = $("role").value;
   const r = await fetch(`/api/videos/${id}/states` + (role ? `?role=${role}` : ""));
   if (!r.ok) { notice(esc((await r.json()).detail || "读不出这局的战局")); return; }
-  st.game = await r.json();
+  const game = await r.json();
+  if ($("video").value !== id) return;  // the menu moved on while this game was being fetched
+  st.game = game;
   if (v.deaths_read === false) notice(`这一局还没有读阵亡信息，教练分不清敌人是阵亡还是消失。运行：<code>uv run hok dead ${esc(id)} && uv run hok state ${esc(id)}</code>`);
   st.times = st.game.states.map(s => s.t);
   st.idx = -1; st.lastTick = null; st.lastAsk = null; st.last = null; st.session = newSession();
@@ -304,8 +451,9 @@ function pushRow(i) {
 }
 
 function loop() {
-  if (!st.game) return;
-  const t = video.currentTime, i = indexAt(t);
+  if (!st.game || !!live.on !== (st.game.id === "live")) return;
+  const t = live.on ? (st.times.length ? st.times[st.times.length - 1] : 0) : video.currentTime, i = live.on ? st.times.length - 1 : indexAt(t);
+  const playing = live.on ? !!(live.on.status && live.on.status.screen.state === "on") : !video.paused && !video.ended;
   if (i !== st.idx) {
     if (i > st.idx && i - st.idx <= 6) { for (let k = st.idx + 1; k <= i; k++) pushRow(k); }
     else { $("stream").innerHTML = ""; if (i >= 0) pushRow(i); st.lastTick = null; st.lastAsk = null; }  // a jump: start the stream again from here
@@ -316,7 +464,7 @@ function loop() {
     if (st.last) $("now").classList.toggle("stale", i >= 0 && st.game.states[i].g - st.last.g > 20);
   }
   const every = Number($("every").value);
-  if (i >= 0 && $("coachOn").checked && !video.paused && !video.ended && (st.lastTick === null || t - st.lastTick >= every || t < st.lastTick)) {
+  if (i >= 0 && $("coachOn").checked && playing && (st.lastTick === null || t - st.lastTick >= every || t < st.lastTick)) {
     if (st.busy) { if (st.lastTick !== null && t - st.lastTick >= 2 * every) { st.stats.skipped++; st.lastTick = t; showStats(); } }
     else ask(i, t, st.lastAsk !== null && t > st.lastAsk && t - st.lastAsk <= 60 ? t - st.lastAsk : every);  // everything since the last question, also across a skipped one
   }
@@ -500,17 +648,34 @@ function drawMap(s) {
   g.fillText(`${s.game_time}  ${s.score.ally ?? "?"} : ${s.score.enemy ?? "?"}` + (towers ? `  塔 ${towers > 0 ? "+" : ""}${towers}` : "") + (s.me && s.me.gold_per_min ? `  经济 ${s.me.gold_per_min}/分` : ""), W - 10, 16);
   const gone = (list, me) => [...(list || []).filter(h => h.dead), ...(me && me.alive === false ? [me] : [])].map(h => `${esc(h.hero)}${h.sure === false ? "?" : ""}${h.respawn_in_s !== undefined ? " " + Math.round(h.respawn_in_s) + "s" : ""}`);  // "?": one of that side is dead, which one is not sure
   const theirs = gone(s.enemies), ours = gone(s.allies, s.me), n = s.alive_count;
-  $("deadInfo").innerHTML = !n ? "这局没有读阵亡信息" : `<b>${n.ally} 打 ${n.enemy}</b>` + (theirs.length ? ` · 敌方阵亡：<span class="e">${theirs.join("、")}</span>` : "") + (ours.length ? ` · 我方阵亡：<span class="a">${ours.join("、")}</span>` : "");
+  $("deadInfo").innerHTML = !n ? (live.on ? "阵亡信息：还在认队友的头像" : "这局没有读阵亡信息") : `<b>${n.ally} 打 ${n.enemy}</b>` + (theirs.length ? ` · 敌方阵亡：<span class="e">${theirs.join("、")}</span>` : "") + (ours.length ? ` · 我方阵亡：<span class="a">${ours.join("、")}</span>` : "");
 }
 
-$("video").onchange = () => loadVideo();
-$("role").onchange = () => { localStorage.setItem("hok.role." + $("video").value, $("role").value); loadVideo(true); };
+$("video").onchange = () => { if (isLive()) enterLive(); else { leaveLive(); loadVideo(); } };
+$("role").onchange = () => {
+  if (isLive()) { localStorage.setItem("hok.role.live", $("role").value); return; }  // the next question carries it
+  localStorage.setItem("hok.role." + $("video").value, $("role").value); loadVideo(true);
+};
+$("liveRecord").onchange = () => { if (live.on) live.on.touched = true; };
+$("liveGo").onclick = async () => {
+  const L = live.on;
+  if (!L || L.acting) return;
+  const on = !!L.status && L.status.serial === L.serial && L.status.screen.state === "on";
+  L.acting = true; showLive();
+  try {
+    const r = await fetch(on ? "/api/live/stop" : "/api/live/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(on ? {} : { serial: L.serial, record: $("liveRecord").checked }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) notice(esc(j.message || j.detail || `开不了（${r.status}）`));
+    else { if (!on) notice(""); L.status = j.session; if (on) { $("liveImg").removeAttribute("src"); reported(j.saved); } }
+  } catch (e) { notice("连不上本地服务（hok serve 还开着吗？）"); }
+  L.acting = false; showLive();
+};
 $("every").onchange = () => localStorage.setItem("hok.every", $("every").value);
 $("mode").onchange = () => {  // another aim: what the coach said so far was said for the old one, so its memory starts again and the stage is briefed again
   localStorage.setItem("hok.mode", $("mode").value);
   st.session = newSession(); st.lastTick = null; st.lastAsk = null;
   showBrief(null); setNow(null);
-  showGold(st.idx >= 0 ? st.game.states[st.idx] : null);
+  showGold(st.game && st.idx >= 0 ? st.game.states[st.idx] : null);
   const note = document.createElement("div"); note.className = "item quiet";
   note.innerHTML = `<span class="head">模式改为「${esc(st.status.modes[$("mode").value].name)}」</span> <span class="read">· 教练重新讲这个阶段</span>`;
   $("feed").prepend(note);
@@ -529,6 +694,9 @@ video.addEventListener("pause", hush);
 video.addEventListener("seeking", hush);
 $("onlyCalls").onchange = () => { localStorage.setItem("hok.onlyCalls", $("onlyCalls").checked ? "1" : "0"); $("coach").classList.toggle("only-calls", $("onlyCalls").checked); };
 setInterval(loop, 200);
+setInterval(liveTick, 500);
+setInterval(liveShot, 250);
+setInterval(refreshDevices, 5000);
 init();
 </script>
 </body>

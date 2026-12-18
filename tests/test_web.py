@@ -8,7 +8,10 @@ from hok import state as S
 from hok.coach import agent as A
 from hok.coach import voice as V
 from hok.schema.video import Source, StageRecord, VideoKind, VideoMeta
+from hok.live import screen as SC
+from hok.live import session as L
 from hok.web import server
+from test_live import Reads, Shown, profile
 from test_state import ROSTER, clean, frame, hero
 
 
@@ -190,3 +193,125 @@ def test_a_port_is_taken_while_something_listens_on_it_and_free_the_moment_it_st
             conn.close()  # the server closes first, as it does when it is stopped: its end of the connection lingers
             client.recv(1)
     assert server.port_free(port)  # a restart straight after a stop was refused before
+
+
+# ---- live use: a device's screen as the game
+
+
+def until(what, seconds: float = 3.0) -> bool:
+    """Wait for the session's own thread."""
+    import time
+
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if what():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+@pytest.fixture
+def tablet(site, monkeypatch):
+    """The coach's page with one tablet on adb and one phone that has not allowed this computer."""
+    _, coach = site
+    made = []
+    monkeypatch.setattr(SC, "server", lambda: ("scrcpy-server", "5.0.1"))
+    monkeypatch.setattr(SC, "devices", lambda: [{"serial": "T1", "state": "device", "ready": True, "model": "SM X800"}, {"serial": "P2", "state": "unauthorized", "ready": False, "model": "P2"}])
+    monkeypatch.setattr(L, "read_recordings", lambda serial: ["mine_aaaaaaaa"] if serial == "T1" else [])
+    monkeypatch.setattr(L, "profile_for", lambda serial: profile() if serial == "T1" else None)
+    monkeypatch.setattr(L, "Engine", Reads)
+    monkeypatch.setattr(L, "PACE_S", 0.005)
+    monkeypatch.setattr(A, "role_of", lambda hero: "jungle")
+
+    def watch(serial, record, model):
+        made.append(L.Session(serial, record, model=model, screen=Shown(), readers=object(), recording=None))
+        made[-1].asked_to_record = record
+        return made[-1]
+
+    def client(**kw):
+        return TestClient(server.create_app(coach, watch=watch, **kw))
+
+    yield client, coach, made
+    for session in made:
+        session.stop()
+
+
+AWAY = {"host": "home.local:18791"}  # the page opened from another machine at home, through the bridge
+
+
+def test_the_page_lists_the_devices_adb_sees_and_which_can_be_read_live(tablet, monkeypatch):
+    client, _, _ = tablet
+    got = client().get("/api/live").json()
+    assert got["ok"] and got["here"] and got["session"] is None
+    assert [(d["serial"], d["model"], d["ready"], d["known"]) for d in got["devices"]] == [("T1", "SM X800", True, True), ("P2", "P2", False, False)]
+    assert got["sites"]["ally_mid_1"]["kind"] == "tower" and set(got["lanes"]) == {"top", "mid", "bot"}  # the map a live state is drawn on
+    assert not client().get("/api/live", headers=AWAY).json()["here"]
+
+    def none():
+        raise SC.ScreenError("no-scrcpy", "这台电脑上没有 scrcpy（brew install scrcpy）")
+
+    monkeypatch.setattr(SC, "server", none)
+    assert client().get("/api/live").json() | {"sites": 0, "lanes": 0} == {"ok": False, "message": "这台电脑上没有 scrcpy（brew install scrcpy）", "devices": [], "session": None, "here": True, "sites": 0, "lanes": 0}
+
+
+def test_a_device_is_watched_its_game_read_and_coached_like_a_recorded_one(tablet):
+    client, coach, made = tablet
+    c = client()
+    assert c.get("/api/live/states").json() == {"session": None, "game": 0, "states": []}
+    assert c.post("/api/coach/tick", json={"session": "p1", "video_id": "live", "t": 12.0}).status_code == 409  # nothing is being watched
+    started = c.post("/api/live/start", json={"serial": "T1"}).json()["session"]
+    assert (started["serial"], started["model"], started["screen"]["state"], started["recording"]) == ("T1", "SM X800", "on", None)
+    assert len(made) == 1 and made[0].asked_to_record is False
+    assert c.post("/api/live/start", json={"serial": "T1"}).json()["session"]["serial"] == "T1" and len(made) == 1  # pressed twice: the same watching
+    assert c.get("/api/live/frame.jpg").status_code == 404  # no picture yet
+    assert c.post("/api/coach/tick", json={"session": "p1", "video_id": "live", "t": 12.0}).status_code == 409  # watched, and no game read yet
+    session = made[0]
+    assert until(lambda: session.reading == "on")
+    for t in (10.0, 10.5, 11.0):
+        session.screen.picture = (t, "picture")
+        assert until(lambda t=t: session.engine.fed[-1:] == [t])
+    picture = c.get("/api/live/frame.jpg")
+    assert picture.status_code == 200 and picture.headers["content-type"] == "image/jpeg" and picture.headers["cache-control"] == "no-store"
+    got = c.get("/api/live/states").json()
+    assert (got["id"], got["game"], got["hero"], got["role"], got["allies"], got["enemies"], got["from"]) == ("live", 1, "澜", "jungle", ["瑶"], ["李信"], 0)
+    assert [x["t"] for x in got["states"]] == [10.0, 10.5, 11.0] and got["session"]["states"] == 3 and got["session"]["reading"] == "on"
+    assert c.get("/api/live/states?game=1&after=2").json()["states"] == got["states"][2:]
+    assert c.post("/api/coach/tick", json={"session": "p1", "video_id": "live", "t": 11.0, "span_s": 5}).json()["call"] == "第1句"
+    assert c.post("/api/coach/tick", json={"session": "p1", "video_id": "live", "t": 11.0, "role": "mid"}).json()["call"] == "第2句"
+    assert [(a[0], a[1], a[2], len(a[3])) for a in coach.asked] == [("live", "jungle", 11.0, 0), ("live", "mid", 11.0, 1)]  # the hero's usual role until the page names one; the coach's memory as for a recorded game
+    assert "战局 6" in c.get("/api/coach/prompt?video_id=live&t=11.0").text
+    stopped = c.post("/api/live/stop").json()
+    assert stopped["saved"] is None and stopped["session"]["screen"]["state"] == "stopped"
+    assert c.get("/api/live/frame.jpg").status_code == 200  # the last picture stays until another device is watched
+
+
+def test_only_this_machine_starts_stops_and_sees_a_devices_screen(tablet):
+    client, _, made = tablet
+    c = client()
+    assert c.post("/api/live/start", json={"serial": "T1"}, headers=AWAY).status_code == 403 and not made
+    c.post("/api/live/start", json={"serial": "T1", "record": True})
+    assert made[0].asked_to_record is True
+    made[0].screen.picture = (1.0, "picture")
+    assert c.get("/api/live/frame.jpg", headers=AWAY).status_code == 403
+    assert c.post("/api/live/stop", headers=AWAY).status_code == 403 and made[0].screen.state == "on"
+    assert c.get("/api/live/states", headers=AWAY).json()["session"]["serial"] == "T1"  # what was read of the game is no picture of the screen
+    assert c.get("/api/live/frame.jpg", headers={"host": "127.0.0.1:8791"}).status_code == 200
+    assert c.post("/api/live/stop", headers={"host": "127.0.0.1:8791", "origin": "https://elsewhere.example"}).status_code == 403 and made[0].screen.state == "on"  # another site's page in this machine's browser
+    assert c.post("/api/live/start", json={"serial": "T1"}, headers={"host": "127.0.0.1:8791", "origin": "http://127.0.0.1:8791"}).status_code == 200  # the coach's own page
+    open_ = client(live_lan=True)  # started with --live-lan
+    assert open_.get("/api/live", headers=AWAY).json()["here"] and open_.post("/api/live/start", json={"serial": "T1"}, headers=AWAY).status_code == 200
+
+
+def test_a_device_that_cannot_be_watched_is_said_so_and_nothing_is_left_on(tablet, monkeypatch):
+    client, _, made = tablet
+    c = client()
+    gone = c.post("/api/live/start", json={"serial": "NOPE"})
+    assert gone.status_code == 409 and gone.json()["error"] == "no-device" and "NOPE" in gone.json()["message"] and not made
+
+    def start(self):
+        raise SC.ScreenError("stream", "设备没有送出画面：没有回应")
+
+    monkeypatch.setattr(L.Session, "start", start)
+    silent = c.post("/api/live/start", json={"serial": "T1"})
+    assert silent.status_code == 409 and silent.json() == {"error": "stream", "message": "设备没有送出画面：没有回应"}
+    assert c.get("/api/live").json()["session"] is None

@@ -311,8 +311,6 @@ def ally_order(video_id: str, rows: Rows, frames: list[dict], n: int = 40) -> tu
     way, or the row was not found, the answer is the order of the loading screen, marked as
     the guess it is: `from` says which.
     """
-    from itertools import permutations
-
     from ..frames import frame_at
     from ..minimap.identify import Identifier
 
@@ -331,6 +329,14 @@ def ally_order(video_id: str, rows: Rows, frames: list[dict], n: int = 40) -> tu
     for f in plain[:: len(plain) // n][:n]:
         frame = frame_at(source, f["t"])
         looks.append(_shares(ident, [_face(frame, x, y, rows.r_ally) for x, y in rows.ally], mates))
+    return deal(looks, mates, known)
+
+
+def deal(looks: list[list[list[float]]], mates: list[str], known: list[bool]) -> tuple[list[str], dict]:
+    """The teammates dealt to the places of their row, from what the identifier made of each place in each look (look x place x teammate)."""
+    from itertools import permutations
+
+    guess = {"from": "the loading screen"}
     mean = np.mean(looks, axis=0)  # place x teammate
     ways = sorted(permutations(range(len(mates))), key=lambda order: -sum(mean[j][h] for j, h in enumerate(order)))
     best = ways[0]

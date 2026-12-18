@@ -5,7 +5,9 @@ description = "Turn Honor of Kings video into structured game state and coaching
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.22.0",
+    "av>=19.1.0",
     "fastapi>=0.168.1",
+    "httpx2>=2.18.1",
     "openai>=3.72.0",
     "pillow>=13.0.0",
     "pydantic>=2.7",

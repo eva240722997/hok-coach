@@ -461,18 +461,20 @@ class Game:
         return got[-1] if got else None
 
 
-def guess_role(video_id: str, hero: str | None) -> str | None:
-    """The role the video is tagged with; else the role the player's own list (kb/player.yaml) has the hero under."""
+def role_of(hero: str | None) -> str | None:
+    """The role the player's own list (kb/player.yaml) has the hero under."""
     import yaml
 
     from ..paths import ROOT
 
-    role = library.load(video_id).role
-    if role:
-        return role
     mine = ROOT / "kb" / "player.yaml"
     pools = (yaml.safe_load(mine.read_text()) or {}).get("heroes") or {} if mine.exists() else {}
     return next((r for r, names in pools.items() if hero and hero in (names or [])), None)
+
+
+def guess_role(video_id: str, hero: str | None) -> str | None:
+    """The role the video is tagged with; else the role the player's own list has the hero under."""
+    return library.load(video_id).role or role_of(hero)
 
 
 def load(video_id: str, role: str | None = None) -> Game:

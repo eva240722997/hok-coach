@@ -304,7 +304,75 @@ def cmd_serve(args) -> int:
         print(f"port {args.port} is in use by another program; pick another with --port")
         return 1
     print(f"http://127.0.0.1:{args.port}  (model {args.model}, effort {args.effort or 'each model its own'}; Ctrl-C stops it)")
-    server.serve(args.port, args.model, args.effort, open_page=args.open, voice_model=args.voice_model)
+    server.serve(args.port, args.model, args.effort, open_page=args.open, voice_model=args.voice_model, live_lan=args.live_lan)
+    return 0
+
+
+def cmd_live(args) -> int:
+    """A phone's or tablet's screen over adb: the devices, a look at one's screen, a recording of it. Watching only."""
+    import subprocess
+    import time
+
+    from .live import screen as SC
+    from .live import session as L
+
+    try:
+        _, version = SC.server()
+        found = SC.devices()
+    except SC.ScreenError as e:
+        print(e.message)
+        return 1
+    if args.what is None:
+        print(f"scrcpy {version}; adb sees {len(found)} device(s)" + ("" if found else ": plug one in with USB debugging on, or pair wireless debugging"))
+        for d in found:
+            known = "its HUD is known: a game on it can be read live" if d["ready"] and L.profile_for(d["serial"]) else "no recording of it has been read yet: `hok live record` a game first"
+            print(f"  {d['serial']}  {d['model']}  {'ready' if d['ready'] else d['state']}  ({known})")
+        return 0
+    ready = [d for d in found if d["ready"]]
+    serial = args.serial or (ready[0]["serial"] if len(ready) == 1 else None)
+    if serial is None:
+        print("no device is ready" if not ready else "more than one device: name one of " + ", ".join(d["serial"] for d in ready))
+        return 1
+    model = next((d["model"] for d in found if d["serial"] == serial), "")
+    if args.what == "watch":
+        screen = SC.Screen(serial)
+        try:
+            screen.start()
+        except SC.ScreenError as e:
+            print(e.message)
+            return 1
+        try:
+            for _ in range(args.seconds):
+                time.sleep(1)
+                st = screen.status()
+                print(f"  {st['up_s']:5.1f} s  {st['state']}  {st['size']}  {st['frames']} frames, {st['fps']} a second  unchanged for {st['still_s']} s  {st['error']}")
+        finally:
+            screen.stop()
+        return 0
+    rec = L.Recording(serial)
+    try:
+        rec.start()
+    except SC.ScreenError as e:
+        print(e.message)
+        return 1
+    print(f"recording the screen of {model or serial}, watching only (Ctrl-C ends it)")
+    try:
+        while rec.proc.poll() is None:
+            time.sleep(0.5)
+    except KeyboardInterrupt:  # the terminal sent scrcpy the same Ctrl-C: let it close its file
+        try:
+            rec.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    path = rec.stop()
+    if path is None:
+        print(f"nothing was recorded: {rec.said}")
+        return 1
+    saved = L.keep(path, serial, model)
+    if not saved.get("id"):
+        print(saved.get("message"))
+        return 1
+    print(f"{saved['id']}  {_fmt_duration(saved['duration_s'] or 0)}  {saved['title']}\nnext, to read it (and to let this device's games be read live):\n  " + " && ".join(saved["todo"]))
     return 0
 
 
@@ -570,6 +638,13 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--port", type=int, default=8791)
             p.add_argument("--open", action="store_true", help="open the page in the browser")
             p.add_argument("--voice-model", default="eleven_v4_turbo", help="the ElevenLabs model that reads a call aloud (ELEVENLABS_API_KEY; without the key the page uses the browser's voice)")
+            p.add_argument("--live-lan", action="store_true", help="live mode: let the page opened from another machine start, stop and see a device's screen too (by default only this machine's browser may)")
+
+    p = sub.add_parser("live", help="a phone's or tablet's screen over adb, watched and never touched: the devices, a look at one's screen, a recording of a game")
+    p.add_argument("what", nargs="?", choices=["watch", "record"], help="watch: read the screen for a few seconds and say what arrives. record: record it into the library until Ctrl-C. Neither: list the devices")
+    p.add_argument("serial", nargs="?", help="the device, when adb sees more than one")
+    p.add_argument("--seconds", type=int, default=5, help="how long `watch` looks (default 5)")
+    p.set_defaults(fn=cmd_live)
 
     p = sub.add_parser("subs", help="read a teaching video's burned-in subtitles into transcript.json")
     p.add_argument("ids", nargs="*")

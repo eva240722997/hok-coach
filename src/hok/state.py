@@ -583,8 +583,8 @@ class Fuser:
         _, x, y, _ = self.seen[slot]
         return Pos(x=min(1.0, max(0.0, round(x, 3))), y=min(1.0, max(0.0, round(1 - y, 3))), zone=_zone(x, y, self.sites))
 
-    def state(self, t: float, clean: dict, respawn: tuple[float, float] | None, cooldowns: dict[str, float]) -> GameState:
-        """The state at video time `t`, from what has been taken in so far."""
+    def state(self, t: float, clean: dict, respawn: tuple[float, float | None] | None, cooldowns: dict[str, float]) -> GameState:
+        """The state at video time `t`, from what has been taken in so far. `respawn`: the player is dead, since this video time and for this many seconds (None: for how long was not read)."""
         g = clean["game_s"]
         heroes = []
         dead = self.roll.dead() if self.roll else {}
@@ -614,7 +614,7 @@ class Fuser:
                 if clean.get("gold") is not None:
                     h.gold = Obs(v=clean["gold"], conf=0.9, state=Vis.SEEN, age_s=0, src="hud")
                 h.alive = Obs(v=respawn is None, conf=0.9, state=Vis.SEEN, age_s=0, src="timers")
-                if respawn:
+                if respawn and respawn[1] is not None:
                     h.respawn_in_s = Obs(v=round(max(0.0, respawn[1] - (t - respawn[0])), 1), conf=0.8, state=Vis.INFERRED, age_s=round(t - respawn[0], 1), src="timers")
             heroes.append(h)
 

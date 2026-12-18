@@ -39,7 +39,7 @@ class Probe(BaseModel):
 
 
 class Source(BaseModel):
-    type: Literal["file", "url"]
+    type: Literal["file", "url", "screen"]  # screen: recorded off a device's screen (`hok.live`); the uri is "adb:<serial>"
     uri: str
     original_name: str | None = None
     ref: str | None = None  # for a downloaded video: "<site>:<id there>", plus "#<start>-<end>" for a part; never fetched twice

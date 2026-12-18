@@ -309,6 +309,39 @@ usually cuts it off: ask less often (每隔 15 秒) to hear them through. Withou
 the key the browser's own voice speaks, which costs nothing. The sentence is
 all that is sent to ElevenLabs.
 
+## Live: the game as it is played
+
+```sh
+uv run hok live                  # the devices adb sees, and whether each one's games can be read yet
+uv run hok live watch            # read the screen for a few seconds and say what arrives
+uv run hok live record           # record the screen into the library until Ctrl-C, then print what to run on it
+uv run hok serve                 # the page: choose the device under 对局 › 实时, press 开始
+```
+
+A phone or tablet with USB debugging on is read the way scrcpy reads it, but
+for watching only: no touch or key can be sent, no sound is taken, the device
+is not woken (`hok.live.screen`). The readers then work a picture at a time
+(`hok.live.engine`) and give the coach the same state a second as a recorded
+game does, so the page, the modes and the voice are the ones above.
+
+The first game on a device is recorded, not coached: where its HUD sits is
+taken from a recording of the same device that `hok hud`, `map`, `dead` and
+`state` have read. Tick 录下来 and press 开始, play one game, press 停止, run
+the commands the page shows. From the next game on, 开始 before the loading
+screen (it names the ten heroes) and the coach follows the game.
+
+Read the live way, the three sample games agree with their recorded reading
+on a hero's place in 99.6 to 100% of sightings, on who is dead in every
+second, and on towers, camps and river monsters in 95 to 99% of seconds
+(`docs/ARCHITECTURE.md` section 9, with what is read later live: a kill by a
+second, gold by a second and a half, a tower's fall by about four). No game on
+a tablet has been read yet.
+
+Starting, stopping and the screen's picture work only in a browser on this
+machine, unless the server is started with `--live-lan`. Live use in ranked
+play risks the account: Tencent's licence bans third-party software whether or
+not it only advises. A practice or custom match is the place for it.
+
 ## Teaching videos and articles: transcript and cards
 
 ```sh
@@ -336,6 +369,7 @@ for word and are not part of this repository.
 ```
 src/hok/schema/   data contracts: GameState, Event, Card, VideoMeta
 src/hok/          library, prep, assets, cli, frames (decode), ocr (on-device text recognition, macOS)
+src/hok/live/     live use: screen (a device's screen over adb, watched only), engine (the readers a picture at a time), session (watching, reading, recording)
 src/hok/minimap/  minimap hero recognition: locate, synth, detector, identify, reader, review; layers (towers, camps, buffs, river monsters, minions)
 src/hok/knowledge/  teaching videos: subtitles (transcript), cards (load and check), playbook (study guide from cards)
 src/hok/hud/      HUD numbers: layout, roster, digit reader, whole-video read, timeline, review, score
