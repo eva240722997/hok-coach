@@ -133,6 +133,13 @@ def test_the_page_chooses_the_model_from_a_menu_and_each_model_has_its_own_coach
     assert read.startswith("model: deepseek-flash    effort: low")
 
 
+def test_the_page_uses_nothing_a_browser_keeps_for_https_and_localhost():
+    """The page is also opened by its home-network address over plain http, where these do not exist: `crypto.randomUUID` was called there and no game would load."""
+    page = (server.STATIC / "index.html").read_text()
+    for only_secure in ("crypto.randomUUID", "crypto.subtle", "navigator.clipboard", "navigator.mediaDevices", "serviceWorker"):
+        assert only_secure not in page.replace("not crypto.randomUUID", ""), only_secure  # the one mention is the comment that says why
+
+
 def test_a_port_is_taken_while_something_listens_on_it_and_free_the_moment_it_stops():
     import socket
 

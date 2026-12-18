@@ -163,6 +163,9 @@ function pretty(v, pad = "") {  // indented, with a list of plain values kept on
 }
 
 function notice(html) { $("notice").hidden = !html; $("notice").innerHTML = html || ""; }
+function newSession() {  // not crypto.randomUUID: a browser has it only on https and localhost, and the page is also opened by its home-network address
+  return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
+}
 function signInNotice() {  // the model chosen in the menu, when its sign-in cannot be seen
   const m = st.status.models.find(x => x.id === $("model").value);
   if (m && !m.signed_in) { notice(`教练用的模型（${esc(m.id)}，${esc(m.by)}）还没有登录，教练一栏会报错（左边的战局不受影响）。${esc(m.sign_in)}`); st.signNote = true; }
@@ -201,7 +204,7 @@ async function loadVideo(keepTime) {
   st.game = await r.json();
   if (v.deaths_read === false) notice(`这一局还没有读阵亡信息，教练分不清敌人是阵亡还是消失。运行：<code>uv run hok dead ${esc(id)} && uv run hok state ${esc(id)}</code>`);
   st.times = st.game.states.map(s => s.t);
-  st.idx = -1; st.lastTick = null; st.lastAsk = null; st.last = null; st.session = crypto.randomUUID();
+  st.idx = -1; st.lastTick = null; st.lastAsk = null; st.last = null; st.session = newSession();
   Object.keys(st.stats).forEach(k => st.stats[k] = 0);
   $("stream").innerHTML = ""; $("feed").innerHTML = "";
   setNow(null);
@@ -435,7 +438,7 @@ $("role").onchange = () => { localStorage.setItem("hok.role." + $("video").value
 $("every").onchange = () => localStorage.setItem("hok.every", $("every").value);
 $("mode").onchange = () => {  // another aim: what the coach said so far was said for the old one, so its memory starts again and the stage is briefed again
   localStorage.setItem("hok.mode", $("mode").value);
-  st.session = crypto.randomUUID(); st.lastTick = null; st.lastAsk = null;
+  st.session = newSession(); st.lastTick = null; st.lastAsk = null;
   showBrief(null); setNow(null);
   showGold(st.idx >= 0 ? st.game.states[st.idx] : null);
   const note = document.createElement("div"); note.className = "item quiet";
