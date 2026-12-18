@@ -237,7 +237,9 @@ voices changes: they stay in `data/voice/` here, and each sentence goes with its
    `name 语音：没开 · 启动`; `uv run hok voice status | start | stop` do the same from
    a terminal.
 4. Try it as in section 4, with the same URL in `HOK_VOICE_URL`. Expect the speed of
-   that Mac: an M4 mini makes speech about as fast as it is said.
+   that Mac: an M4 mini makes speech about as fast as it is said (timed in Low
+   Power Mode; `pmset -g` there shows `lowpowermode`), which is too slow to be heard
+   when the coach is asked every 5 s: each sentence is dropped for the next call.
 
 | | |
 |---|---|

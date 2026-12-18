@@ -998,10 +998,11 @@ turn it on and off). The page says a call as it shows it:
   user's earlier projects speak): the page posts a sentence to
   `/api/voice/say` and plays the sound that comes back, so the key
   (`ELEVENLABS_API_KEY`) never reaches the page. The
-  model is `eleven_v4_turbo`, the one ElevenLabs' pages name for real-time use
-  (about 100 ms to the first sound by their figure, Mandarin among its
-  languages, $0.04 per 1 000 characters; read 2026-12-17), told the language is
-  Chinese and to speak at 1.1 times its pace. 声音 lists the account's voices,
+  model is `eleven_flash_v2_5`: the player's choice, and the quicker of
+  ElevenLabs' two real-time models when timed from here (the table below;
+  Mandarin among its languages, $0.04 per 1 000 characters, the price of
+  `eleven_v4_turbo`; read 2026-12-17). It is told the language is Chinese and
+  to speak at 1.1 times its pace. 声音 lists the account's voices,
   those ElevenLabs has checked in Chinese first; changing it says a sentence in
   the new voice.
 - The explanation's sound is asked for when the main line starts to play, not
@@ -1027,6 +1028,8 @@ by the list price):
 | `eleven_v4_turbo` | a call, 26 characters | 0.80 s | 4.6 s |
 | `eleven_v4_turbo` | an explanation, 79 characters | 2.13 s | 16.1 s |
 | `eleven_flash_v2_5` | the same call of 20 characters | 0.27 s | 3.7 s |
+| `eleven_flash_v2_5` | a call, 16 characters, later that day | 0.32 s, 0.25 s | 3.3 s, 3.5 s |
+| `eleven_v4_turbo` | the same call of 16 characters | 0.60 s, 0.57 s | 3.6 s, 3.5 s |
 
 - Through the page, by its home-network address, a call began to sound 0.92 s
   after it was shown. With the model's own 1.3 s that is some two seconds from
@@ -1035,8 +1038,12 @@ by the list price):
   questions, so with 读解释 ticked it is usually cut off by the next call
   unless the coach is asked less often.
 - `eleven_flash_v2_5` came back half a second sooner on the one sentence it was
-  given (`--voice-model`). Nobody has compared how the two sound in Chinese:
-  that is for the player's ear, like the choice of voice.
+  given, and in half the time when the two were given the same sentence twice
+  each on a connection already open (four sentences, a quarter of a cent). It
+  became the default on that; `--voice-model` names another. The figures
+  through the page above are `eleven_v4_turbo`'s and were not taken again.
+  Nobody has compared how the two sound in Chinese: that is for the player's
+  ear, like the choice of voice.
 - An ElevenLabs key is made with a list of what it may do, and a key that lacks
   a right is answered with the same 401 as a wrong key (`missing_permissions`
   in the body). Such a key is not treated as refused: one that may speak and
@@ -1126,6 +1133,15 @@ voice sent with each sentence), asked from the coach's own code on the M5 Max:
   on the M5 Max, so a call is heard about 4 s later than from this machine.
   Loading took 39 s the first time and 8 s after that; reading its state by
   name takes 0.01 to 0.08 s.
+- That Mac was in Low Power Mode when these were taken (`pmset -g`:
+  `lowpowermode 1`, seen afterwards; no heat or performance warning, no swap
+  in use). How much of the gap to the M5 Max is that setting and how much the
+  chip was not measured: it was not timed again with the mode off.
+- At that speed the voice is of no use at the default interval. In the
+  player's first game with it (37 calls, each made in 3.7 to 11.3 s) nothing
+  was heard: a call is asked for every 5 s, a sentence came back as the next
+  call was shown, and the page drops what arrives after a newer call and cuts
+  off what is playing. The player went back to the paid voice.
 - At that speed the page waiting for the whole sentence is the whole delay.
   Sending the sound as it is made would let a call start after 0.8 s, with the
   making just keeping ahead of the playing. Not built. A smaller model (the

@@ -347,12 +347,17 @@ addresses only, never a web page, and waits without the model in memory: the
 page's button then reads `name 语音` and loads it there (8 s) or lets it go.
 The voices stay in `data/voice/` here and go with each sentence. Speed is that
 Mac's: an M4 mini makes speech about as fast as it is said, so a call of 20
-characters is heard 5.5 s after it is shown, against 1.5 s on an M5 Max.
+characters is heard 5.5 s after it is shown, against 1.5 s on an M5 Max
+(the mini was in Low Power Mode when timed; not timed again with it off).
+That is too slow for a call every 5 s: each sentence arrives as the next call
+is shown and is dropped, so nothing is heard. Ask less often, or use a
+quicker voice.
 
 ElevenLabs is the paid choice in the same menu, with `ELEVENLABS_API_KEY` set
-(`--voice-model`, default `eleven_v4_turbo`): $0.04 per 1 000 characters by
+(`--voice-model`, default `eleven_flash_v2_5`): $0.04 per 1 000 characters by
 the list price, about $0.0008 for a call and $0.004 with its explanation, and
-a call starts to sound 0.8 to 0.9 s after it is shown. The sentence is all
+a call of 16 characters comes back in about 0.3 s (0.6 s from
+`eleven_v4_turbo`, the same price). The sentence is all
 that is sent to it. An explanation of 79 characters took 16 s to say, longer
 than the default interval, so with 读解释 on the next call usually cuts it
 off: ask less often (每隔 15 秒) to hear them through. With neither, the

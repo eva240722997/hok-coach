@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 from ..paths import DATA, ROOT
 
 API = "https://api.elevenlabs.io"
-MODEL = "eleven_v4_turbo"  # the model ElevenLabs' own pages name for real-time use (read 2026-12-17): about 100 ms to the first sound, speaks Mandarin
+MODEL = "eleven_flash_v2_5"  # the player's choice (2026-12-17: "ue flash"), and the quicker of the two real-time models when timed from here that day: a 16-character call back whole in 0.25-0.32 s, against 0.57-0.60 s for eleven_v4_turbo at the same price. Speaks Mandarin
 FORMAT = "mp3_44100_128"
 LANGUAGE = "zh"  # said to the model so a sentence with an English hero name in it is still read as Chinese; a model that does not take it ignores it
 SETTINGS = {"stability": 0.5, "similarity_boost": 0.75, "speed": 1.1}  # a touch quicker than its normal pace: a call is wanted before the moment has passed

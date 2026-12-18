@@ -671,7 +671,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             p.add_argument("--port", type=int, default=8791)
             p.add_argument("--open", action="store_true", help="open the page in the browser")
-            p.add_argument("--voice-model", default="eleven_v4_turbo", help="the ElevenLabs model that reads a call aloud (ELEVENLABS_API_KEY; without the key the page uses the browser's voice)")
+            p.add_argument("--voice-model", default="eleven_flash_v2_5", help="the ElevenLabs model that reads a call aloud (ELEVENLABS_API_KEY; without the key the page uses the browser's voice)")
             p.add_argument("--live-lan", action="store_true", help="live mode: let the page opened from another machine start, stop and see a device's screen too (by default only this machine's browser may)")
 
     p = sub.add_parser("voice", help="the voice model on this machine (Qwen3-TTS) that reads the coach's calls aloud: run it, say how it is, stop it")
