@@ -85,9 +85,9 @@ def test_the_screen_is_only_watched():
 
 
 def test_the_devices_adb_sees_and_which_can_be_read(monkeypatch):
-    listing = "List of devices attached\nR52T40ER92B            device usb:1-1 product:gts8pwifixx model:SM_X800 device:gts8pwifi transport_id:76\n0123456789ABCDEF       unauthorized usb:1-2 transport_id:77\n\n"
+    listing = "List of devices attached\nR5XX000EXAM            device usb:1-1 product:gts8pwifixx model:SM_X800 device:gts8pwifi transport_id:76\n0123456789ABCDEF       unauthorized usb:1-2 transport_id:77\n\n"
     monkeypatch.setattr(S, "adb", lambda *a, **k: type("R", (), {"stdout": listing, "returncode": 0})())
-    assert S.devices() == [{"serial": "R52T40ER92B", "state": "device", "ready": True, "model": "SM X800"}, {"serial": "0123456789ABCDEF", "state": "unauthorized", "ready": False, "model": "0123456789ABCDEF"}]
+    assert S.devices() == [{"serial": "R5XX000EXAM", "state": "device", "ready": True, "model": "SM X800"}, {"serial": "0123456789ABCDEF", "state": "unauthorized", "ready": False, "model": "0123456789ABCDEF"}]
     monkeypatch.undo()
     monkeypatch.setattr(S.shutil, "which", lambda name: None)
     with pytest.raises(S.ScreenError) as e:

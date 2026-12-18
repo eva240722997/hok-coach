@@ -1,6 +1,6 @@
 """A live session: one device's screen watched, the game on it read as it is played, and recorded when asked.
 
-    session = Session("R52T40ER92B", record=True)
+    session = Session("R5XX000EXAM", record=True)
     session.start()                  # the pictures come at once; the readers load behind them
     session.states(game, after)      # what the page asks for every half second
     session.stop()                   # a recording goes into the library; its id comes back
