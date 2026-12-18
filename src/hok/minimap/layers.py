@@ -36,7 +36,8 @@ import argparse
 import json
 import random
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -86,6 +87,14 @@ def _sites() -> tuple[Site, ...]:
 
 SITES = _sites()
 BY_NAME = {s.name: s for s in SITES}
+# The first tower of each side lane stands at one of two places. The two side lanes are not alike: the first towers
+# of 对抗路 stand further out along their lane than those of 发育路, and the map is drawn turned for one of the two
+# sides, so which lane is the upper one goes with the side the player is on. The table's own places were measured on
+# games with 发育路 (the Tyrant's side) above; these on the player's own game of 2026-12-17, the first with it below,
+# where the reader had looked for the four at the table's places and never once read one standing. Nothing else moves:
+# the other fourteen towers and the bases were within 0.009 of the table in that game, the camps and buffs within 0.005
+OUTER_TURNED = {"ally_top_1": (0.027, 0.302), "enemy_top_1": (0.305, 0.062), "ally_bot_1": (0.749, 0.954), "enemy_bot_1": (0.968, 0.754)}
+TURNED = tuple(replace(s, x=OUTER_TURNED[s.name][0], y=OUTER_TURNED[s.name][1]) if s.name in OUTER_TURNED else s for s in SITES)
 HALF = {"tower": (10, 15), "base": (13, 13), "camp": (6, 6), "buff": (9, 9), "river": (20, 20)}  # half width and height of the window looked at, px
 COVER = {"tower": 4, "base": 4, "camp": 2, "buff": 4, "river": 10}  # an avatar this close to the window's middle covers the place, px beyond its ring
 DIGIT_BOX = {"buff": (0.05, 0.035), "river": (0.07, 0.045)}  # half width and height of the countdown, as fractions
@@ -175,6 +184,7 @@ RING = 4  # px around a place's window that are compared with the clean map
 RING_DIFF = 22  # median difference of those pixels (0-255) above which something lies over the place
 
 
+@lru_cache(maxsize=None)
 def _ring(site: Site) -> tuple[slice, slice, np.ndarray]:
     hw, hh = HALF[site.kind]
     cx, cy = round(site.x * SIDE), round(site.y * SIDE)
@@ -184,9 +194,6 @@ def _ring(site: Site) -> tuple[slice, slice, np.ndarray]:
     return slice(y0, y1), slice(x0, x1), m
 
 
-_RINGS = {s.name: _ring(s) for s in SITES}
-
-
 def clear(site: Site, crop: np.ndarray, ref: np.ndarray) -> bool:
     """Does the map around a place look as it does when nothing lies over it?
 
@@ -194,7 +201,7 @@ def clear(site: Site, crop: np.ndarray, ref: np.ndarray) -> bool:
     many frames). Only the rim around the place is compared, so the icon itself, there or
     not, does not count; the median of the differences ignores a minion walking by.
     """
-    ys, xs, m = _RINGS[site.name]
+    ys, xs, m = _ring(site)
     diff = np.abs(crop[ys, xs].astype(np.int16) - ref[ys, xs].astype(np.int16)).max(axis=2)[m]
     return float(np.median(diff)) <= RING_DIFF
 
@@ -211,6 +218,19 @@ def _cut(img: np.ndarray, cx: int, cy: int, hw: int, hh: int) -> np.ndarray:
     xs0, ys0, xs1, ys1 = max(0, x0), max(0, y0), min(SIDE, cx + hw + 1), min(SIDE, cy + hh + 1)
     out[ys0 - y0 : ys1 - y0, xs0 - x0 : xs1 - x0] = img[ys0:ys1, xs0:xs1]
     return out
+
+
+def sites_on(ref: np.ndarray) -> tuple[Site, ...]:
+    """The table of places for the map as this game draws it: `SITES`, or `TURNED` when the first towers of the side
+    lanes are at their other places. `ref` is the map with what moves taken out; the table is the one at whose four
+    places it has more of an icon's colour (a tower that fell early is plain map at both, and the other three decide)."""
+    rc = chroma(ref)
+    hw, hh = HALF["tower"]
+
+    def icons(table: tuple[Site, ...]) -> int:
+        return sum(int((_cut(rc, round(s.x * SIDE), round(s.y * SIDE), hw, hh) > 90).sum()) for s in table if s.name in OUTER_TURNED)
+
+    return TURNED if icons(TURNED) > icons(SITES) else SITES
 
 
 def edges(crop: np.ndarray) -> np.ndarray:
@@ -264,7 +284,7 @@ class TowerIcons:
     RED_OUTLINE = (0.01, 0.08)  # share of the outline in dark red: under the first there is none, from the second an emptied enemy icon
     DARKER, CONTRAST = (6.0, 10.0), 20.0  # an emptied ally icon is this much darker than the map around it, with edges this much stronger on its outline
 
-    def __init__(self, ref: np.ndarray):
+    def __init__(self, ref: np.ndarray, sites: tuple[Site, ...] = SITES):
         rc = chroma(ref)
         self.mask: dict[str, np.ndarray] = {}
         self.foot: dict[str, np.ndarray] = {}
@@ -272,8 +292,9 @@ class TowerIcons:
         self.inner: dict[str, np.ndarray] = {}
         self.around: dict[str, np.ndarray] = {}
         self.offset: dict[str, tuple[int, int]] = {}
+        table = sites
         for team in ("ally", "enemy"):
-            sites = [s for s in SITES if s.kind == "tower" and s.team == team]
+            sites = [s for s in table if s.kind == "tower" and s.team == team]
             strong = [c for c in (self._at(rc, s) for s in sites) if (c > 90).sum() >= 60]  # places where a tower stood for most of the video
             if not strong:
                 continue
@@ -289,7 +310,7 @@ class TowerIcons:
             for s in sites:  # each icon sits a pixel or two off its measured place
                 score, dx, dy = max((_ncc(self._at(rc, s, dx, dy), t), dx, dy) for dx in range(-3, 4) for dy in range(-3, 4))
                 self.offset[s.name] = (dx, dy) if score >= 0.6 else (0, 0)
-        for s in SITES:
+        for s in table:
             if s.kind == "base":
                 c = self._at(rc, s)
                 if (c > 90).sum() >= 80:
@@ -393,7 +414,7 @@ def on_lane(x: float, y: float) -> tuple[str, float] | None:
 
 
 def read_minions(
-    masks: dict[str, np.ndarray], avatars: list[tuple[float, float, float]], icons: set[str] = frozenset(), changed: np.ndarray | None = None
+    masks: dict[str, np.ndarray], avatars: list[tuple[float, float, float]], icons: set[str] = frozenset(), changed: np.ndarray | None = None, sites: tuple[Site, ...] = SITES
 ) -> dict[str, dict[str, list[float]]]:
     """Minion dots by lane: {"mid": {"ally": [0.31, 0.33], "enemy": [0.36]}, ...}, each a place along the lane.
 
@@ -407,7 +428,7 @@ def read_minions(
     """
     out = {lane: {"ally": [], "enemy": []} for lane in LANES}
     for team in ("ally", "enemy"):
-        towers = [(s.x * SIDE, s.y * SIDE) for s in SITES if s.kind in ("tower", "base") and s.team == team and s.name in icons]
+        towers = [(s.x * SIDE, s.y * SIDE) for s in sites if s.kind in ("tower", "base") and s.team == team and s.name in icons]
         dot = masks[f"dot_{team}"]
         n, lab, stats, cent = cv2.connectedComponentsWithStats((dot | masks[team]).astype(np.uint8), connectivity=8)
         for i in range(1, n):
@@ -615,7 +636,9 @@ def read_video(video_id: str, fps: float = 1.0, say=lambda s: None) -> list[dict
 
     # the map with everything that moves taken out
     ref = np.median(np.stack(crops[:: max(1, len(crops) // 150)]), axis=0).astype(np.uint8)
-    towers = TowerIcons(ref)
+    sites = sites_on(ref)  # the first towers of the side lanes stand elsewhere for one of the two sides
+    towers = TowerIcons(ref, sites)
+    say("  the side lanes' first towers: at their other places (发育路 below)" if sites is TURNED else "  the side lanes' first towers: at the table's places")
 
     frames: list[dict] = []
     tower_names = [s.name for s in SITES if s.kind == "tower"]
@@ -628,8 +651,8 @@ def read_video(video_id: str, fps: float = 1.0, say=lambda s: None) -> list[dict
         if shown:
             crops[i] = crop  # the countdowns are read from the untinted picture too
             masks, tones = colours(crop), tower_tones(crop)
-            open_ = {s.name: not covered(s, circles) and clear(s, crop, ref) for s in SITES}
-            states = {s.name: ((towers.read(s, tones) if s.kind in ("tower", "base") else read_site(s, masks)) if open_[s.name] else None) for s in SITES}
+            open_ = {s.name: not covered(s, circles) and clear(s, crop, ref) for s in sites}
+            states = {s.name: ((towers.read(s, tones) if s.kind in ("tower", "base") else read_site(s, masks)) if open_[s.name] else None) for s in sites}
             for side in ("ally", "enemy"):  # a team with every tower gone is another picture in the minimap's place, not a reading
                 mine = [s.name for s in SITES if s.kind == "tower" and s.team == side]
                 if sum(states[n] == "down" for n in mine) >= 7 and not any(states[n] in ("up", "low") for n in mine):
@@ -642,7 +665,7 @@ def read_video(video_id: str, fps: float = 1.0, say=lambda s: None) -> list[dict
             "t": round(t, 2), "m": m, "g": round(g, 2), "ok": shown, "fit": round(share, 2),
             "sites": states,
             "count": {},
-            "lanes": read_minions(masks, circles, icons, np.abs(crop.astype(np.int16) - ref).max(axis=2)) if shown else {lane: {"ally": [], "enemy": []} for lane in LANES},
+            "lanes": read_minions(masks, circles, icons, np.abs(crop.astype(np.int16) - ref).max(axis=2), sites) if shown else {lane: {"ally": [], "enemy": []} for lane in LANES},
             "heroes": [{"team": a.team, "hero": a.hero, "x": round(a.cx, 3), "y": round(a.cy, 3), "conf": round(a.conf, 2), "hero_conf": round(a.hero_conf, 2)} for a in avatars[i]] if shown else [],
         })  # fmt: skip
         if shown:

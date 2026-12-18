@@ -14,7 +14,10 @@ order and which parts exist.
 - `uv run hok hud <id>` finds the HUD of a video, reads the ten heroes off the
   loading screen or the scoreboard and the clock, score, K/D/A and gold twice a
   second, and writes `timeline.json` and `hud.json` beside the video
-  (`--lang zh-Hans en-US` for a mainland-client video). Game time anywhere
+  (`--lang zh-Hans en-US` for a mainland-client video, or the global client
+  set to Chinese). On a loading-screen card the hero's name is the line at
+  its place, not whichever line matches a hero: skins and players are named
+  after heroes too. Game time anywhere
   else comes from `hok.hud.read.game_time`, never from video time.
 - `uv run hok map <id>` (after `hud`) reads towers, camps, buffs, river monsters
   and minion waves off the minimap into `minimap.json`.
@@ -157,7 +160,9 @@ order and which parts exist.
 - What the player has earned is the sum of the rises of his unspent gold
   (`state.Income`), fed every HUD reading. A rise too large for one step is a
   misread coming or going and is not income. The check is the end screen's
-  figure for the player.
+  figure for the player. Gold is read only while the counter's money bag is
+  on screen and every digit is sure: the shop is a see-through panel over
+  it, and what showed through was summed as income.
 - What a state works out for the coach (`farm`, `near_me`, `fight`, `wave`,
   `camps_back_est_s`, `watch`, in `state.brief`) uses constants measured in
   the sample games, at the top of `state.py`. Which enemy is the mid laner
@@ -167,9 +172,16 @@ order and which parts exist.
   on and marked `role_by: usual` (`hok.heroes`). A hero's class and usual
   lanes are columns of `kb/heroes.csv`, filled from the game's official hero
   list by `tools/official_heroes.py`, never from memory; a hero the list
-  does not have, or one played in several kits, is unknown. A
+  does not have, or one played in several kits, is unknown, except a hero
+  of the global version whom the table gives another's skills (`kit_of`:
+  法提赫 plays 曹操's), who takes that hero's class and lanes. A
   camp's return is reckoned only for the player's side: scored against the
   returns the reader saw, the enemy's were right less than half the time.
+- The first tower of each side lane stands at one of two places, by the side
+  the game is seen from: the table of places is chosen for each game from
+  its own clean map (`layers.sites_on`), never taken as the one table. The
+  four games the table was measured on were all seen from one side, and the
+  first game from the other read two towers as never standing.
 - A tower's minimap icon is its health bar: it empties from the top as the
   tower loses health, and a drained icon is a standing tower. Only plain map
   is a fallen one.

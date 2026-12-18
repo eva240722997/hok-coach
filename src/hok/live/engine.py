@@ -254,7 +254,7 @@ class HudStream:
 
     def read(self, t: float, frame: np.ndarray) -> dict | None:
         """What the HUD says at `t`, or None when no game's clock is on screen."""
-        got = R.parse(dict(zip(self.names, self.digits.read([frame], self.boxes)[0])), self.layout)
+        got = R.parse(dict(zip(self.names, self.digits.read([frame], self.boxes)[0])), self.layout, frame)
         self.pictures += 1
         self.clock_read += got["clock"].v is not None
         self.clock.read(t, got["clock"].v)
@@ -288,6 +288,7 @@ class MapStream:
         self.L, self.box, self.readers, self.allowed = L, box, readers, allowed
         self.ref: np.ndarray | None = None
         self.towers = None
+        self.sites = L.SITES  # the table for the side this game is seen from, chosen with each clean map (`layers.sites_on`)
         self.kept: list[np.ndarray] = []
         self.stride, self.count, self.ref_at = 1, 0, 0
         self.tower_names = [s.name for s in L.SITES if s.kind == "tower"]
@@ -304,7 +305,8 @@ class MapStream:
                 self.kept, self.stride = self.kept[::2], self.stride * 2
         if len(self.kept) >= REF_MIN and (self.ref is None or self.count - self.ref_at >= REF_EVERY * self.stride):
             self.ref = np.median(np.stack(self.kept), axis=0).astype(np.uint8)
-            self.towers, self.ref_at = self.L.TowerIcons(self.ref), self.count
+            self.sites = self.L.sites_on(self.ref)
+            self.towers, self.ref_at = self.L.TowerIcons(self.ref, self.sites), self.count
 
     def read(self, t: float, m: int, g: float, frame: np.ndarray) -> dict:
         L = self.L
@@ -324,8 +326,8 @@ class MapStream:
             return {"t": round(t, 2), "m": m, "g": round(g, 2), "ok": False, "fit": round(share, 2), "sites": none | late, "count": {}, "lanes": empty, "heroes": []}
         circles = [(a.cx * L.SIDE, a.cy * L.SIDE, max(a.w, a.h) * L.SIDE / 2) for a in avatars]
         masks, tones = L.colours(clean), L.tower_tones(clean)
-        open_ = {s.name: not L.covered(s, circles) and L.clear(s, clean, self.ref) for s in L.SITES}
-        states = {s.name: ((self.towers.read(s, tones) if s.kind in ("tower", "base") else L.read_site(s, masks)) if open_[s.name] else None) for s in L.SITES}
+        open_ = {s.name: not L.covered(s, circles) and L.clear(s, clean, self.ref) for s in self.sites}
+        states = {s.name: ((self.towers.read(s, tones) if s.kind in ("tower", "base") else L.read_site(s, masks)) if open_[s.name] else None) for s in self.sites}
         for side in ("ally", "enemy"):  # a team with every tower gone is another picture in the minimap's place, not a reading
             mine = [s.name for s in L.SITES if s.kind == "tower" and s.team == side]
             if sum(states[n] == "down" for n in mine) >= 7 and not any(states[n] in ("up", "low") for n in mine):
@@ -338,7 +340,7 @@ class MapStream:
             for name, ds in zip(part, self.readers.digits.read([clean], [self.digit_box[n] for n in part])[0]):
                 if 1 <= len(ds) <= 2 and min(d.conf for d in ds) >= 0.4:
                     count[name] = int("".join(str(d.d) for d in ds))
-        lanes = L.read_minions(masks, circles, icons, np.abs(clean.astype(np.int16) - self.ref).max(axis=2))
+        lanes = L.read_minions(masks, circles, icons, np.abs(clean.astype(np.int16) - self.ref).max(axis=2), self.sites)
         late = self._towers({n: states[n] for n in self.tower_names}, {n for n in self.tower_names if open_[n]})
         return {"t": round(t, 2), "m": m, "g": round(g, 2), "ok": True, "fit": round(share, 2), "sites": {n: v for n, v in states.items() if n not in self.tower_names} | late, "count": count, "lanes": lanes, "heroes": heroes}
 

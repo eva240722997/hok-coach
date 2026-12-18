@@ -1,7 +1,9 @@
 """What the game's own hero list says of a hero: his class, and the lanes he is usually played on.
 
 Both are columns of `kb/heroes.csv`, filled from the official page by `tools/official_heroes.py`, never from memory
-of the game. A hero the page does not have is one of whom nothing is known here.
+of the game. A hero the page does not have is one of whom nothing is known here, with one exception: a hero of the
+global version who plays another's skills (the table's `kit_of`: 法提赫 plays 曹操's) is taken to be of that hero's
+class and lanes.
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ def table() -> dict[str, dict[str, list[str]]]:
     """Every hero by his Chinese name: {"classes": [...], "lanes": [...]}, the main one first."""
     out: dict[str, dict[str, list[str]]] = {}
     kits: dict[str, list[dict[str, list[str]]]] = {}
+    by_id: dict[str, str] = {}
+    plays: dict[str, str] = {}
     with (KB / "heroes.csv").open(encoding="utf-8", newline="") as f:
         for r in csv.DictReader(f):
             name = (r.get("cname") or "").strip()
@@ -31,6 +35,13 @@ def table() -> dict[str, dict[str, list[str]]]:
             out[name] = found
             if "(" in name:
                 kits.setdefault(name.split("(")[0], []).append(found)
+            if r.get("ename"):
+                by_id[r["ename"]] = name
+            if r.get("global_art") == "only global" and r.get("kit_of") and not found["classes"] and not found["lanes"]:
+                plays[name] = r["kit_of"]
+    for name, of in plays.items():  # the page is the mainland's and has no hero of the global version only
+        if of in by_id:
+            out[name] = {k: list(v) for k, v in out[by_id[of]].items()}
     for name, rows in kits.items():  # a hero in several kits is named without the kit by the readers, and which kit he plays is not read: only what all his kits share is known of him
         out.setdefault(name, {k: [v for v in rows[0][k] if all(v in r[k] for r in rows)] for k in ("classes", "lanes")})
     return out

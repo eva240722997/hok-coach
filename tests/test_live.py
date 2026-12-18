@@ -299,7 +299,7 @@ def hud(monkeypatch, readings: list) -> E.HudStream:
     """A HUD whose fields read as scripted: one (clock, score, kda, gold) for each picture."""
     script = iter(readings)
 
-    def parse(fields, layout):
+    def parse(fields, layout, frame=None):
         clock, score, kda, gold = next(script)
         return {"clock": R.Reading(clock, 0.9), "score": R.Reading(score, 0.9), "kda": R.Reading(kda, 0.9), "gold": R.Reading(gold, 0.9)}
 

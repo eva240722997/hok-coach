@@ -72,16 +72,33 @@ def test_untint_takes_a_wash_off_and_refuses_another_picture():
     assert L.untint(other, ref)[0] is None
 
 
-def _map_with_towers():
+def _map_with_towers(sites=L.SITES):
     """A flat map with a full red tower at every enemy place and a blue one at every ally place."""
     ref = np.full((L.SIDE, L.SIDE, 3), (90, 70, 60), np.uint8)
-    for s in L.SITES:
+    for s in sites:
         if s.kind != "tower":
             continue
         cx, cy = round(s.x * L.SIDE), round(s.y * L.SIDE)
         colour = (40, 40, 230) if s.team == "enemy" else (230, 140, 20)
         cv2.rectangle(ref, (cx - 4, cy - 10), (cx + 4, cy + 10), colour, -1)
     return ref
+
+
+def test_the_first_towers_of_the_side_lanes_are_read_where_this_game_draws_them():
+    assert L.sites_on(_map_with_towers()) is L.SITES
+    turned = _map_with_towers(L.TURNED)  # the map as the other side sees it: 发育路 below
+    sites = L.sites_on(turned)
+    assert sites is L.TURNED and [s.name for s in sites] == [s.name for s in L.SITES]
+    moved = {s.name for a, s in zip(L.SITES, sites) if (a.x, a.y) != (s.x, s.y)}
+    assert moved == {"ally_top_1", "enemy_top_1", "ally_bot_1", "enemy_bot_1"}  # nothing else stands elsewhere
+    here, tones = L.TowerIcons(turned, sites), L.tower_tones(turned)
+    for s in sites:
+        if s.name in moved:
+            assert here.read(s, tones) == "up" and L.clear(s, turned, turned)
+    gone = turned.copy()  # one of the four fell early and is plain map in the clean picture: the other three decide
+    s = next(x for x in sites if x.name == "enemy_bot_1")
+    cv2.rectangle(gone, (round(s.x * L.SIDE) - 6, round(s.y * L.SIDE) - 12), (round(s.x * L.SIDE) + 6, round(s.y * L.SIDE) + 12), (90, 70, 60), -1)
+    assert L.sites_on(gone) is L.TURNED
 
 
 def test_tower_icon_full_drained_and_gone():

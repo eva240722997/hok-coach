@@ -32,6 +32,12 @@ from .digits import WEIGHTS, Digit, DigitReader
 from .layout import Layout, layout_for
 
 FIELDS = ("clock", "score", "kda", "gold")
+# The gold counter is read only while it is on screen and the reader is sure of every digit. The shop lies over it
+# as a see-through panel: the counter shows through dimmed, and while the shop turns a page a stale picture of the
+# screen shows through instead (a game of 2026-12-17: 50, 850, 50, 300, 0, 300, 5, 25, 825 in six seconds while the
+# counter stood at 25, which the income sum took for 2 170 earned before the first minion).
+GOLD_SURE = 0.8  # a gold reading with a digit less sure than this is no reading: in that game 10 of the 12 such were under the shop; in eleven other games 0 to 1.7 % of the readings are
+BAG_LIT = 0.05  # the counter is on screen when its money bag is: this share of the bag's box is gold-coloured (four games: 0.27 to 0.50 with the counter in the open, 0.00 under a panel; one game had 80 readings between, 0.02 to 0.15, all of them right)
 
 
 @dataclass
@@ -86,9 +92,24 @@ def parse_gold(ds: list[Digit]) -> Reading:
     return Reading(_number(ds), min(d.conf for d in ds))
 
 
-def parse(fields: dict[str, list[Digit]], layout: Layout) -> dict[str, Reading]:
+def gold_shown(frame: np.ndarray, box: Box) -> bool:
+    """Whether the gold counter is on screen and not under a panel: the money bag printed over the number is gold."""
+    x, y, w, h = box
+    cx = x + w / 2
+    bag = frame[max(int(y - 1.15 * h), 0) : max(int(y - 0.05 * h), 1), max(int(cx - 0.55 * h), 0) : int(cx + 0.55 * h)].astype(int)
+    if not bag.size:
+        return False
+    b, g, r = bag[..., 0], bag[..., 1], bag[..., 2]
+    return float(((np.minimum(r, g) - b > 50) & (r > 150)).mean()) >= BAG_LIT
+
+
+def parse(fields: dict[str, list[Digit]], layout: Layout, frame: np.ndarray | None = None) -> dict[str, Reading]:
+    """What the digits of one picture say. With the picture itself, gold read under a panel is not a reading."""
     out = {"clock": parse_clock(fields["clock"]), "score": parse_score(fields["score"], layout.score), "kda": parse_kda(fields["kda"])}
-    out["gold"] = parse_gold(fields["gold"]) if "gold" in fields else Reading(None, 0.0)
+    gold = parse_gold(fields["gold"]) if "gold" in fields else Reading(None, 0.0)
+    if gold.v is not None and (gold.conf < GOLD_SURE or (frame is not None and not gold_shown(frame, layout.gold))):
+        gold = Reading(None, 0.0)
+    out["gold"] = gold
     return out
 
 
@@ -102,8 +123,8 @@ def read_video(video_id: str, fps: float = 2.0, reader: DigitReader | None = Non
     pending: list[tuple[float, np.ndarray]] = []
 
     def flush() -> None:
-        for (t, _), per_field in zip(pending, reader.read([f for _, f in pending], boxes)):
-            got = parse(dict(zip(names, per_field)), layout)
+        for (t, frame), per_field in zip(pending, reader.read([f for _, f in pending], boxes)):
+            got = parse(dict(zip(names, per_field)), layout, frame)
             records.append({"t": round(t, 3)} | {k: {"v": r.v, "conf": round(r.conf, 3)} for k, r in got.items()})
         pending.clear()
 

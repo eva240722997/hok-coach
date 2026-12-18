@@ -141,3 +141,22 @@ def test_a_sped_up_video_keeps_game_time_within_a_second():
     for t in (12.0, 30.25, 69.0, 71.0, 100.5, 118.0):
         assert abs(game_time(tl, t)[1] - game(t)) <= 1.0, t
     assert abs(match["game_start_video_s"] - 10.0) <= 1.0
+
+
+
+def test_gold_under_a_panel_or_read_unsurely_is_not_a_reading():
+    import numpy as np
+
+    from hok.hud.layout import Layout
+    from hok.hud.read import parse
+
+    layout = Layout(clock=(1389, 4, 93, 42), score=(1327, 28, 217, 56), kda=(1544, 28, 289, 56), gold=(3, 515, 124, 47), frames_checked=1, frames_in_game=1)
+    fields = {"clock": [], "score": [], "kda": [], "gold": digits("300", x0=40.0)}
+    play = np.full((1200, 1920, 3), 60, np.uint8)
+    play[470:510, 45:85] = (60, 190, 240)  # the money bag over the number, in blue, green, red
+    shop = np.full((1200, 1920, 3), (120, 80, 40), np.uint8)  # the shop's panel over it all: nothing gold where the bag is
+    assert parse(fields, layout, play)["gold"].v == 300
+    assert parse(fields, layout, shop)["gold"].v is None  # what shows through the panel is not the counter
+    assert parse(fields, layout)["gold"].v == 300  # digits alone, with no picture to look at
+    unsure = [Digit(d.d, 0.3 if i == 0 else d.conf, d.x, d.y, d.w, d.h) for i, d in enumerate(fields["gold"])]
+    assert parse(fields | {"gold": unsure}, layout, play)["gold"].v is None  # 850 was read so, at 0.30, where 50 stood

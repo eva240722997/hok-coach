@@ -9,6 +9,7 @@ heroes known to be in the match, which turns a 141-way choice into a 10-way one.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 from pathlib import Path
 
@@ -18,6 +19,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torchvision
 
+from ..paths import KB
 from .detector import MODELS
 from .synth import identity_crops, load_gallery
 
@@ -88,11 +90,21 @@ def accuracy(model: nn.Module, x: np.ndarray, y: np.ndarray, device: str) -> flo
     return hits / len(x)
 
 
+def named_since(c: dict) -> str:
+    """A class's name today. A hero of the global version whose Chinese name was not known when the model was trained
+    was stored under his English one (Fatih); once `kb/heroes.csv` has the name (法提赫), that is what a roster calls
+    him, so the class answers to it without the model being trained again."""
+    if c["cname"] != c["en_name"]:
+        return c["cname"]
+    with (KB / "heroes.csv").open(encoding="utf-8", newline="") as f:
+        return next((r["cname"] for r in csv.DictReader(f) if r["en_name"] == c["en_name"] and r["cname"]), c["cname"])
+
+
 class Identifier:
     def __init__(self, weights: Path = WEIGHTS, device: str | None = None):
         self.device = device or ("mps" if torch.backends.mps.is_available() else "cpu")
         ckpt = torch.load(weights, map_location="cpu")
-        self.classes = ckpt["classes"]
+        self.classes = [dict(c, cname=named_since(c)) for c in ckpt["classes"]]
         self.by_name = {c["cname"]: c["idx"] for c in self.classes}
         self.model = build_model(len(self.classes))
         self.model.load_state_dict(ckpt["state"])

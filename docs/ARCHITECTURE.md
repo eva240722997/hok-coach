@@ -313,10 +313,18 @@ video with several matches gets one roster for each. A hero with several kits
 is printed by its family name and stands for all of them. The other source: the
 loading screen shows two rows of five hero cards and each card names its hero
 in text, so the ten heroes are read with text recognition from an enlarged crop
-of each card and matched to the English names in `kb/heroes.csv`. The cards are
-found from their loading percentages, the player's own card by its gold name
-plate, and that card's row is the player's team. Read correctly on the two
-global-client videos that have one; the mainland loading screen is laid out
+of each card and matched to the names in `kb/heroes.csv`, English or Chinese:
+the global client prints either, by the language it is set to, and the
+recogniser reads a card well only with the card's own language first, so both
+orders are tried. A card prints the skin's name, the hero's and the player's
+one under the other, and the hero's is told by its place (0.31 to 0.33 of a
+card's width above the loading percentage on three screens; the skin's 0.40 to
+0.43, the player's 0.16 to 0.18), not by which line matches a hero: a skin can
+be named after another hero and a player after one too. Every frame of the
+screen is read and each seat goes to the hero most of them gave it. The cards
+are found from their loading percentages, the player's own card by its gold
+name plate, and that card's row is the player's team. Read correctly on the
+three global-client recordings that have one; the mainland loading screen is laid out
 differently and is not read, which the scoreboard makes up for. With neither (a
 montage in which the scoreboard is never opened, or a client in a language the
 sweep was not run in), the plan is to
@@ -399,6 +407,32 @@ clean map as the reference, and rules over time.
 - Camp and buff markers are orange on the global client and yellow on the
   mainland one. The countdown before a buff or a river monster comes back is
   read by the HUD digit reader and fitted to the moment of zero.
+- **The first tower of each side lane stands at one of two places.** The
+  player's own first recording (2026-12-17) was the first game seen from the
+  side that has 发育路 below, and a test the reader failed: of the four first
+  towers of the side lanes, two were never once read standing in 874 frames
+  and one was called fallen two minutes before it fell. Their icons are 11
+  to 16 px (of 300) from where the table has them. The two side lanes are
+  not alike: the first towers of 对抗路 stand further out along their lane
+  than those of 发育路 (0.24 to 0.27 of the map from the lane's corner
+  against 0.20 to 0.22, in both kinds of game), and the map is drawn turned
+  for one of the two sides. Everything else is where the table has it: the
+  other fourteen towers and the bases within 0.009, the camps and buffs
+  within 0.005. `layers.TURNED` is the table with those four at the places
+  measured in that game, and `layers.sites_on` picks the table at whose four
+  places the clean map has more of an icon's colour (five games, on the map
+  of each one's first three minutes: 886 pixels against 359 for the turned
+  one, 392 to 756 against 111 to 309 for the four others). Read again, every fall but one lies where the screen's own
+  announcement or the icons, looked at by eye, put it (对抗路's enemy first
+  tower low from 10:10 and down by 10:43, announced at 10:43; our 发育路 first
+  tower down 9:34 to 9:40, by eye between 9:36 and 9:40). The one: our
+  对抗路 first tower stood emptied for half a minute under minions and
+  portraits and is given as falling between 6:56 and 8:10, when it fell at
+  7:31 to 7:34. Left as found in that game: a tower with a third of its
+  health showing was read as up, not low, for two minutes; an enemy was
+  named once at the map's edge where part of the main view shows (0.47
+  sure); and the places `state` names zones by are still the first table's.
+  One game of this side is not a score.
 - **Which river monster is which is read; which buff is which is not drawn.**
   The pit with the gold icon holds the Tyrant (暴君, 小龙 to a player), the
   one with the purple icon the Overlord (主宰, 大龙). The fusion takes what
@@ -406,11 +440,13 @@ clean map as the reference, and rules over time.
   the side lanes: the marksmen's lane (发育路) is beside it, and the other
   (对抗路) beside the Overlord, as the player has it ("发育路是金色小龙那一边
   对抗路是紫色大龙那一边"). Which side of the map that is, is read in each game
-  and never taken as the upper or the lower; in the four games the seven
+  and never taken as the upper or the lower; in five games the nine
   marksmen of both teams were seen during laning on the Tyrant's side lane
-  only. All four happen to have the Tyrant on the upper side: the other way
-  round is covered by a test and by the page's code run on a game with the
-  names turned over, not yet by a recorded game. The four buff
+  only. Four have the Tyrant on the upper side. The fifth, the player's own
+  first recording, has it on the lower: its minimap was looked at by eye at
+  1:40 and 4:10 (the purple icon upper left, the gold one lower right, both
+  marksmen on the lower lane), and the states name the lower lane 发育路 from
+  0:06 to the end. The four buff
   markers are drawn alike, so red and blue go by the place: a player sees his
   own red buff on the bottom side of his jungle and the enemy's on the top
   side of theirs. That was settled by looking at each buff in the main view
@@ -1521,6 +1557,19 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
   roster the minimap reader puts the player's ring on the same hero in every
   frame that has one. Two videos is not a score. The mainland loading screen (the teaching video)
   is laid out differently and is not read yet.
+  The third loading screen, the player's own first recording (a tablet of
+  1920x1200, the global client set to Chinese), was a test the reader failed:
+  it gave one hero of ten, and that one wrong. The cards were read with
+  English first and came out as noise ("C21K DO D1"), and the one line that
+  matched was the player's own handle (it begins with Allain, and was taken
+  for 亚连). With Chinese
+  first nine of ten were read in the last frame (吕布 as 昌布 there, right in
+  the six frames before), and one card showed the second fault: the skin is
+  named 曹操 and the hero 法提赫, the global version's hero with 曹操's skills,
+  whose Chinese name the table did not have. Now: the hero's line by its place
+  on the card, both language orders, a vote over the frames. Ten of ten on this
+  screen, checked by eye against the cards, and the two earlier screens read
+  as before. Three screens is still not a score.
 
 - **Measured so far: countdowns** (2026-12-16, `uv run python -m hok.hud.timers --score`).
   Own respawn: in `pov_8a399c62` all five deaths are followed by the countdown
@@ -1677,6 +1726,25 @@ known" from "it was on your minimap". To be confirmed that the replay shows this
   than 800 in a step (the most real income in one step was 420) is not
   counted. Why that game comes out over is not known. Three games, and the
   end screen is the only check: no value in the middle of a game was checked.
+
+  The player's own first recording was a test the sum failed: 2 470 earned
+  by 0:20, when a game gives 300 until the first minions. He had the shop
+  open, and the shop is a see-through panel over the counter: the counter
+  showed through dimmed, and while the shop turned a page a stale picture of
+  the screen did (50, 850, 50, 300, 0, 300, 5, 25, 825 read in six seconds
+  while the counter stood at 25). Now gold is read only while the counter is
+  on screen and every digit is sure (`hud.read.GOLD_SURE`, `BAG_LIT`): on
+  screen means that the money bag printed over the number is gold-coloured,
+  measured as the share of its box that is (0.27 to 0.50 in the open in four
+  games, 0.00 under a panel). That game: 300 at 0:20 and 10 354 by the end
+  instead of 12 527; it shows no end screen with the figure, so the total is
+  unchecked. The three other games measured come out as before (13 793 for
+  13 790, 13 340 for 13 355, 10 932). How gold-coloured the digits
+  themselves are was tried first and does not tell: a one-digit number has
+  too little gold in it. Dropping readings under a dimmed bag as well (share
+  under 0.2) would bring the game that runs over to 13 471, 0.9 % under its
+  end screen, and take 4 % off another whose readings there were right: not
+  done.
   A video that joins a game late has no total and no rate over the game, only
   the last minute.
 
@@ -1877,33 +1945,43 @@ one state every second, each from that picture and earlier ones only.
 | The ten heroes off the last frame of the loading screen | Every look at the loading screen votes, seat by seat (a single look left a hero unread in 10 of 48 on one game, and got one wrong in one of the last, as the screen faded). A game joined after its loading screen has no heroes |
 | The player's respawn countdown, the cooldowns (a sweep of the video with text recognition) | Not read. The player is dead from the step of his deaths in the K/D/A until his own marker is on the minimap twice running (while dead it was read in 3 of 159 pictures, never twice running; after his return within 1.5 s in all eight deaths) |
 
-**Checked** by reading the three sample games the live way
+**Checked** by reading the three sample games, and the player's own first
+recording off the tablet (妲己), the live way
 (`uv run python -m hok.live.engine <id>`: the file's pictures twice a second,
 nothing from later) and putting every state beside the recorded pipeline's
-state of the same second (2 706 seconds in all, 2026-12-17). This compares
+state of the same second (3 578 seconds in all, 2026-12-17, redone that day
+after gold under a panel stopped being read). This compares
 the two ways of reading, not either with the truth:
 
-| | 澜 | 莱西奥 | 李白 |
-|---|---|---|---|
-| Game time, worst difference | 0.02 s | 0.21 s | 0.17 s |
-| A hero's place the same, where both give one | 100% of 6 872 | 99.6% of 7 893 | 100% of 7 578 |
-| Enemies dead, teammates dead | 100%, 100% | 100%, 100% | 100%, 100% |
-| The player alive | 99.7% | 99.4% | 98.6% |
-| Score (a second late at each kill) | 97.0% | 98.3% | 97.4% |
-| Towers down | 98.1% | 99.1% | 99.0% |
-| Towers low | 95.8% | 99.3% | 98.0% |
-| Camps up | 98.6% | 98.8% | 98.8% |
-| River monsters (nothing in the first 20 s) | 94.9% | 94.9% | 96.9% |
-| Earned at the end, live and recorded | 14 758, 14 758 | 13 790, 13 790 | 10 932, 10 935 |
-| Events, whatever their second: live, recorded, in both | 304, 304, 303 | 342, 344, 340 | 316, 317, 316 |
+| | 澜 | 莱西奥 | 李白 | 妲己 (the tablet) |
+|---|---|---|---|---|
+| Game time, worst difference | 0.02 s | 0.21 s | 0.17 s | 0.02 s |
+| A hero's place the same, where both give one | 100% of 6 872 | 99.6% of 7 893 | 100% of 7 578 | 100% of 7 549 |
+| Enemies dead, teammates dead | 100%, 100% | 100%, 100% | 100%, 100% | 100%, 100% |
+| The player alive | 99.7% | 99.4% | 98.6% | 99.1% |
+| Score (a second late at each kill) | 97.0% | 98.3% | 97.4% | 98.1% |
+| Towers down | 98.1% | 99.1% | 99.0% | 99.2% |
+| Towers low | 95.8% | 99.3% | 98.0% | 98.5% |
+| Camps up | 98.6% | 98.8% | 98.8% | 100% |
+| River monsters (nothing in the first 20 s) | 94.9% | 94.9% | 96.9% | 90.9% |
+| Earned at the end, live and recorded | 14 746, 14 758 | 13 793, 13 790 | 10 932, 10 935 | 10 354, 10 357 |
+| Events, whatever their second: live, recorded, in both | 304, 304, 303 | 342, 344, 340 | 316, 317, 316 | 284, 284, 284 |
+
+The recorded figures of the three sample games are from readings made before
+gold under a panel was left out; the live ones are with it. The tablet's game
+first came out at 89.7% for towers down and 31.9% for towers low: the reader
+looked for the first towers of the side lanes where they stand for the other
+side (below), read one of them low off a hero's portrait beside it at 0:33,
+and the live way kept that for ten minutes.
 
 A tower's fall is seen about 4 s later than in the recorded reading, and the
 player counts as dead a second or two longer. A whole game is read in about
 105 s on this Mac, 0.11 s for each second of play; a look at the loading
 screen takes 0.1 to 0.7 s.
 
-**Not checked.** A game on the tablet, read live or recorded: none has been
-played yet. How late a picture is by the time it is read (the first one took
+**Not checked.** A game on the tablet read live as it is played: the one
+game so far was recorded, read by the recorded pipeline and then read the
+live way from the file. How late a picture is by the time it is read (the first one took
 0.54 s to arrive; that includes starting the server). A device turned while
 it is watched, and a pulled cable, beyond the made-up device of the tests. The
 voice during a live game. Watching and recording the tablet at once was tried

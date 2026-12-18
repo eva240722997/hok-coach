@@ -2,8 +2,13 @@
 
 The loading screen shows two rows of five cards. Each card names its hero in text, so no
 picture matching is needed: on-device text recognition reads every card from an enlarged
-crop and the lines are matched to the English names in `kb/heroes.csv`. The player's own
-card is the one whose name plate is lit gold; its row is the player's team.
+crop and the hero's line is matched to the names in `kb/heroes.csv`, English or Chinese
+(the global client prints either, by the language it is set to). A card prints the skin's
+name, the hero's and the player's, one under the other, and the hero's is told by its
+place: a skin can be named after another hero (the skin 曹操 of 法提赫) and a player after
+one too (a handle that begins with Allain was taken for 亚连). The player's own card is the one whose name plate is lit gold; its row
+is the player's team. Every frame of the loading screen is read and each seat goes to the
+hero most of them gave it.
 
     uv run python -m hok.hud.roster <video_id>
 
@@ -36,6 +41,13 @@ from ..frames import frame_at, read_frames
 from ..paths import KB
 
 PERCENT = re.compile(r"^\d{1,3}\s?%$")
+# How far above a card's loading percentage its hero's name is printed, in card widths. Measured on three loading
+# screens (two of 1920x1080 in English, one of 1920x1200 in Chinese): the hero's line 0.31 to 0.33, the skin's
+# above it 0.40 to 0.43, the player's below it 0.16 to 0.18
+HERO_UP = (0.27, 0.37)
+# The recogniser reads a card well only with the card's own language first: a Chinese card read with English first
+# came out as "C21K DO D1", and an English one with Chinese first lost 3 names of 20 ("Hou Y", "FBai")
+ORDERS = (("en-US", "zh-Hans"), ("zh-Hans", "en-US"))
 # What text recognition makes of a rare one-character hero name on the scoreboard, as seen in the library.
 # what the text recogniser makes of a one-character hero name it does not know; none of these is a hero name itself
 LOOKALIKE = {"罪": "暃", "呈": "暃", "菲": "暃"}
@@ -98,6 +110,28 @@ def percents(texts: list[ocr.Text]) -> list[ocr.Text]:
     return [t for t in texts if PERCENT.match(t.s.strip())]
 
 
+def read_card(frame: np.ndarray, t: ocr.Text, u: float, names: dict[str, str]) -> Card:
+    """One card, from the text above its loading percentage `t`; `u` is the distance between neighbouring cards."""
+    H, W = frame.shape[:2]
+    x0, x1 = max(int(t.cx - 0.875 * u), 0), min(int(t.cx + 0.18 * u), W)
+    y0, y1 = max(int(t.cy - 0.55 * u), 0), max(int(t.cy - 0.04 * u), 1)
+    crop = cv2.resize(frame[y0:y1, x0:x1], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    best, score = None, 0.0
+    for order in ORDERS:
+        rows = sorted(ocr.read(crop, languages=order), key=lambda r: r.y)
+        lines = [r.s.strip() for r in rows]
+        if best is None:
+            best = Card(None, None, None, lines)
+        for i, r in enumerate(rows):
+            m = match_hero(lines[i], names) if HERO_UP[0] <= (t.cy - (y0 + r.cy / 3)) / u <= HERO_UP[1] else None
+            if m and m[1] > score:
+                score = m[1]
+                best = Card(m[0], lines[i], next((s for s in lines[i + 1 :] if len(s) >= 3), None), lines)
+        if score == 1.0:
+            break
+    return best
+
+
 def read_roster(frame: np.ndarray, video_t: float = 0.0) -> Roster | None:
     """The roster on a loading-screen frame, or None when the frame is not one."""
     marks = percents(ocr.read(frame))
@@ -109,26 +143,13 @@ def read_roster(frame: np.ndarray, video_t: float = 0.0) -> Roster | None:
         return None
     u = float(np.median(np.diff([t.cx for t in max(rows, key=len)])))  # distance between neighbouring cards
     names = hero_names()
-    H, W = frame.shape[:2]
     cards: list[list[Card]] = []
     glow: list[list[float]] = []
     for row in rows:
         cards.append([])
         glow.append([])
         for t in row:
-            # the card's text block sits above its loading percentage
-            x0, x1 = max(int(t.cx - 0.875 * u), 0), min(int(t.cx + 0.18 * u), W)
-            y0, y1 = max(int(t.cy - 0.55 * u), 0), max(int(t.cy - 0.04 * u), 1)
-            crop = cv2.resize(frame[y0:y1, x0:x1], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
-            lines = [r.s.strip() for r in sorted(ocr.read(crop, languages=("en-US", "zh-Hans")), key=lambda r: r.y)]
-            hits = [(i, match_hero(s, names)) for i, s in enumerate(lines)]
-            hits = [(i, m) for i, m in hits if m]
-            if hits:
-                i, (hero, _) = max(hits, key=lambda h: h[1][1])
-                player = next((s for s in lines[i + 1 :] if len(s) >= 3), None)
-                cards[-1].append(Card(hero, lines[i], player, lines))
-            else:
-                cards[-1].append(Card(None, None, None, lines))
+            cards[-1].append(read_card(frame, t, u, names))  # the card's text block sits above its loading percentage
             plate = frame[max(int(t.cy - 0.245 * u), 0) : max(int(t.cy - 0.12 * u), 1), max(int(t.cx - 0.77 * u), 0) : int(t.cx + 0.12 * u)].reshape(-1, 3).mean(0)
             glow[-1].append(float((plate[2] + plate[1]) / 2 - plate[0]))  # gold = red and green well above blue
     flat = sorted(g for row in glow for g in row)
@@ -140,19 +161,39 @@ def read_roster(frame: np.ndarray, video_t: float = 0.0) -> Roster | None:
     return Roster(video_t, cards[own_row], cards[1 - own_row])
 
 
+def voted(looks: list[Roster]) -> Roster | None:
+    """One roster out of every look at a loading screen: each seat goes to the hero most looks gave it.
+
+    A name is misread in one frame and read in the next (吕布 came out as 昌布 in the last frame of a screen that
+    had given it six times). Looks with a card missing only count when no look has all ten."""
+    whole = [r for r in looks if len(r.ally) == 5 and len(r.enemy) == 5 and any(c.is_self for c in r.ally)]
+    if not whole:
+        return max(looks, key=lambda r: sum(c.hero is not None for c in r.ally + r.enemy), default=None)
+    out = whole[-1]  # the last frame is the most complete
+    me = Counter(next(i for i, c in enumerate(r.ally) if c.is_self) for r in whole).most_common(1)[0][0]
+    for side in ("ally", "enemy"):
+        for i, card in enumerate(getattr(out, side)):
+            said = Counter(getattr(r, side)[i].hero for r in whole if getattr(r, side)[i].hero).most_common(1)
+            if said and said[0][0] != card.hero:
+                seen = next(getattr(r, side)[i] for r in reversed(whole) if getattr(r, side)[i].hero == said[0][0])
+                card.hero, card.hero_as_read, card.player = seen.hero, seen.hero_as_read, card.player or seen.player
+            card.is_self = side == "ally" and i == me
+    return out
+
+
 def find(video_id: str, until_s: float = 240.0) -> Roster | None:
-    """Look for the loading screen in the opening of a video; the last frame of it is the most complete."""
-    best = None
+    """Look for the loading screen in the opening of a video, and read every frame of it."""
+    looks = []
     seen = False
     for t, frame in read_frames(library.source_path(video_id), 0.5, 0, until_s):
         if len(percents(ocr.read(frame))) >= 6:  # the fast mode reads 100% as ioo%
             seen = True
             got = read_roster(frame, t)
-            if got and (best is None or sum(c.hero is not None for c in got.ally + got.enemy) >= sum(c.hero is not None for c in best.ally + best.enemy)):
-                best = got
+            if got:
+                looks.append(got)
         elif seen:
             break
-    return best
+    return voted(looks)
 
 
 def boards(frames: list[dict], names: dict[str, str]) -> list[dict]:

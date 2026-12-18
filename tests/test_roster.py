@@ -42,3 +42,60 @@ def test_a_rarely_read_name_takes_the_empty_fifth_seat_only():
     assert "暃" not in seats(full, Counter(), 30) and len(seats(full, Counter(), 30)) == 5
     # a name read more often in the other column belongs there
     assert "暃" not in seats(here, Counter({"暃": 9}), 30)
+
+
+def text(s: str, up: float):
+    """A line of a card as the recogniser gives it for the enlarged crop: `up` card widths above the loading percentage (800, with cards 300 apart)."""
+    from hok.ocr import Text
+
+    return Text(s, 1.0, 30, int((800 - up * 300 - (800 - 165)) * 3) - 15, 40 * len(s), 30)
+
+
+def card(monkeypatch, english_first: list, chinese_first: list):
+    import numpy as np
+
+    from hok.hud import roster as R
+    from hok.ocr import Text
+
+    asked = []
+
+    def read(img, languages=("en-US",), accurate=True):
+        asked.append(languages)
+        return english_first if languages[0] == "en-US" else chinese_first
+
+    monkeypatch.setattr(R.ocr, "read", read)
+    return R.read_card(np.zeros((1200, 1920, 3), np.uint8), Text("63%", 1.0, 980, 785, 40, 30), 300.0, R.hero_names()), asked
+
+
+def test_the_hero_of_a_card_is_the_line_at_its_place_not_the_skin_s_name_or_the_player_s(monkeypatch):
+    # the cards of the player's game of 2026-12-17, a Chinese client: read with English first they are noise
+    c, asked = card(monkeypatch, [text("1219M", 0.31), text("some_one$", 0.17)], [text("曹操", 0.42), text("法提赫", 0.31), text("some_one$", 0.17)])
+    assert (c.hero, c.hero_as_read, c.player) == ("法提赫", "法提赫", "some_one$") and len(asked) == 2  # the skin is named after another hero
+    c, _ = card(monkeypatch, [text("C21K DO D1", 0.43), text("0E2", 0.32), text(":Allainx2", 0.18)], [text("过化咖啡", 0.43), text("妲己", 0.32), text("Allainx2", 0.18)])
+    assert c.hero == "妲己"  # and not 亚连 (Allain), which the player's handle is close to (handles here are made up)
+    c, _ = card(monkeypatch, [text("EXCLUSIVE", 0.53), text("Qwerty", 0.16)], [text("李小龙", 0.43), text("Qwerty", 0.16)])
+    assert c.hero is None and c.lines == ["EXCLUSIVE", "Qwerty"]  # no line where the hero's name is printed: nobody
+    # an English card is read at the first try
+    c, asked = card(monkeypatch, [text("Heavenblade", 0.42), text("Allain", 0.32), text("player1234567", 0.18)], [])
+    assert (c.hero, c.player, asked) == ("亚连", "player1234567", [("en-US", "zh-Hans")])
+
+
+def test_each_seat_goes_to_the_hero_most_frames_of_the_loading_screen_gave_it():
+    from hok.hud.roster import Card, Roster, voted
+
+    def look(t: float, second: str | None, me: int = 0) -> Roster:
+        ally = [Card(h, h, "p", is_self=i == me) for i, h in enumerate(["妲己", second, "赵云", "朵莉亚", "鲁班七号"])]
+        return Roster(t, ally, [Card(h, h, "p") for h in ["法提赫", "裴擒虎", "安琪拉", "鬼谷子", "后羿"]])
+
+    r = voted([look(150, "吕布"), look(152, "吕布"), look(154, "吕布", me=1), look(156, None)])  # 昌布 in the last frame, and the plate misjudged once
+    assert [c.hero for c in r.ally] == ["妲己", "吕布", "赵云", "朵莉亚", "鲁班七号"] and r.me == "妲己" and r.video_t == 156
+    assert voted([]) is None
+    part = Roster(10, [Card("妲己", "妲己", "p")], [Card(None, None, None)])
+    assert voted([part]) is part  # no frame with all ten cards: the best there is
+
+
+def test_a_class_trained_under_an_english_name_answers_to_the_chinese_one_found_since():
+    from hok.minimap.identify import named_since
+
+    assert named_since({"cname": "Fatih", "en_name": "Fatih"}) == "法提赫"
+    assert named_since({"cname": "曹操", "en_name": ""}) == "曹操" and named_since({"cname": "Devara", "en_name": "Devara"}) == "Devara"

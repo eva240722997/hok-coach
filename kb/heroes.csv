@@ -142,7 +142,7 @@ ename,cname,en_name,global_art,wiki_icon,verified_by,kit_of,note,class,class2,la
 556,阿塔,Ata,only global,Ata_Icon.png,official site,511,"official global site: hero 556, Chinese name 阿塔. wiki: replaces Zhu Bajie of the CN server",,,
 ,迦楼罗,Garuda,only global,Garuda_Icon.png,wiki text,110,"wiki: global hero version of Ying Zheng. Hero id not known; Chinese name from the user's pasted table, not checked against the client",,,
 ,拉普拉普,Lapulapu,only global,Lapulapu_Icon.png,wiki text,168,"wiki: inherits the skill set of Niumo. Hero id not known; Chinese name from the user's pasted table, not checked against the client",,,
-,,Fatih,only global,Fatih_Icon.png,wiki text,128,"wiki: global version of Cao Cao, same skills. Hero id and Chinese name not known",,,
+,法提赫,Fatih,only global,Fatih_Icon.png,wiki text + loading screen,128,"wiki: global version of Cao Cao, same skills. Hero id not known. Chinese name read off the loading screen of the player's own game of 2026-12-17, where the card prints the skin 曹操 over the hero 法提赫",,,
 ,,Devara,only global,Devara_Icon.png,wiki title + class,537,"publisher news of 2026-06-24: new Clash Lane hero of the Plus 2.0 update, thunder theme. wiki: The Thunder Lord, Fighter/Mage. The link to 司空震 rests on title and class only. Hero id and Chinese name not known",,,
 ,佛洛伦,Florentino,no picture yet,,publisher news + user,,"Arena of Valor fighter added to the global version on 2026-06-17. The user calls him 佛洛伦 and confirmed the match on 2026-12-16. No icon found yet, so the identity model has no class for it",,,
 ,,Annette,no picture yet,,publisher news,,"Arena of Valor support added to the global version on 2026-06-17. No icon found yet, so the identity model has no class for it",,,

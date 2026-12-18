@@ -28,3 +28,9 @@ def test_the_official_page_fills_class_and_lanes_and_leaves_a_hero_it_does_not_h
     rows = [{"ename": "107", "cname": "赵云"}, {"ename": "190", "cname": "诸葛亮"}, {"ename": "999", "cname": "不在页面上"}]
     assert tool.fill(rows, known) == 2
     assert [(r["class"], r["class2"], r["lanes"]) for r in rows] == [("战士", "刺客", "jungle"), ("法师", "", "mid|jungle"), ("", "", "")]
+
+
+def test_a_global_hero_who_plays_another_s_skills_is_of_his_class_and_lanes():
+    assert H.classes("法提赫") == H.classes("曹操") == ["战士"] and H.lanes("法提赫") == H.lanes("曹操")  # the card of 2026-12-17: the skin 曹操 over the hero 法提赫
+    assert H.classes("迦楼罗") == H.classes("嬴政") and H.lanes("迦楼罗") == ["mid"]
+    assert H.usual(("法提赫", "裴擒虎", "安琪拉", "鬼谷子", "后羿")) == {"mid": "安琪拉", "jungle": "裴擒虎"}
