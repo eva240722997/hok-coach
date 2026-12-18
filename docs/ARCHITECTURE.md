@@ -914,6 +914,30 @@ said with the switch off; the main line alone; the explanation after it when
 asked for; a new call cutting in; the switch turned off in the middle of a
 sentence; the game's volume going from 0.8 to 0.24 and back.
 
+Measured on 2026-12-17 with real sentences (five, 165 characters, under a cent
+by the list price):
+
+| Model | Sentence | Came back in | Takes to say |
+|---|---|---|---|
+| `eleven_v4_turbo` | a call, 20 characters | 0.83 s, 0.92 s | 4.3 s, 4.6 s |
+| `eleven_v4_turbo` | a call, 26 characters | 0.80 s | 4.6 s |
+| `eleven_v4_turbo` | an explanation, 79 characters | 2.13 s | 16.1 s |
+| `eleven_flash_v2_5` | the same call of 20 characters | 0.27 s | 3.7 s |
+
+- Through the page, by its home-network address, a call began to sound 0.92 s
+  after it was shown. With the model's own 1.3 s that is some two seconds from
+  the moment to the voice.
+- An explanation takes longer to say than the default interval between
+  questions, so with 读解释 ticked it is usually cut off by the next call
+  unless the coach is asked less often.
+- `eleven_flash_v2_5` came back half a second sooner on the one sentence it was
+  given (`--voice-model`). Nobody has compared how the two sound in Chinese:
+  that is for the player's ear, like the choice of voice.
+- An ElevenLabs key is made with a list of what it may do, and a key that lacks
+  a right is answered with the same 401 as a wrong key (`missing_permissions`
+  in the body). Such a key is not treated as refused: one that may speak and
+  may not list voices speaks in the voice named by `HOK_VOICE`.
+
 Measured on 2026-12-16 with real calls on the three games:
 
 | Model, effort | A call, guide cached | A call costs | A 16-minute game, every 5 s | What it said in 8 ticks in a row |

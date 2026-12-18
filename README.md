@@ -302,8 +302,12 @@ read out. A new call cuts off whatever is still being said, and the game's own
 sound is turned down while the coach talks. With `ELEVENLABS_API_KEY` set the
 voices are ElevenLabs' (`--voice-model`, default `eleven_v4_turbo`), at a list
 price of $0.04 per 1 000 characters: about $0.0008 for a call and $0.004 with
-its explanation. Without the key the browser's own voice speaks, which costs
-nothing. The sentence is all that is sent to ElevenLabs.
+its explanation. A call of 20 characters starts to sound 0.8 to 0.9 s after it
+is shown and takes 4 to 5 s to say. An explanation of 79 characters took 16 s
+to say, longer than the default interval, so with 读解释 on the next call
+usually cuts it off: ask less often (每隔 15 秒) to hear them through. Without
+the key the browser's own voice speaks, which costs nothing. The sentence is
+all that is sent to ElevenLabs.
 
 ## Teaching videos and articles: transcript and cards
 

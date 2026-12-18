@@ -81,10 +81,11 @@ class Voice:
                 r = self._client().get("/v2/voices", params={"page_size": 100}, headers={"xi-api-key": k})
             except Exception:  # noqa: BLE001  no list is not no voice
                 return []
-            if r.status_code == 401:
+            if r.status_code == 401 and "missing_permissions" not in r.text:  # a key that may speak and may not read the list of voices is a good key
                 self.refused = k
                 return []
             if r.status_code != 200:
+                self.listed = []
                 return []
             found = []
             for v in r.json().get("voices") or []:
@@ -134,6 +135,8 @@ class Voice:
             raise VoiceError("timeout" if slow else "connection", "ElevenLabs 没有及时回答" if slow else "连不上 ElevenLabs", 504) from None
         if r.status_code != 200:
             said = r.text[:300].lower()
+            if "missing_permissions" in said:  # ElevenLabs keys are made with a list of what they may do, and says this with a 401 too
+                raise VoiceError("auth", "这把 ElevenLabs key 没有文字转语音的权限（text_to_speech）", 503)
             if r.status_code == 401 or "invalid_api_key" in said:
                 self.refused = k
                 raise VoiceError("auth", "ElevenLabs 没有接受这个 key。换一个之后重启 hok serve。", 503)

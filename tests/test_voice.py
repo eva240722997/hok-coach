@@ -21,7 +21,7 @@ def fake(status: int = 200, body: str = "", voices: dict | int = 200):
     def handler(request: httpx2.Request) -> httpx2.Response:
         sent.append(request)
         if request.url.path == "/v2/voices":
-            return httpx2.Response(200, json=VOICES) if voices == 200 else httpx2.Response(voices, json={"detail": {"status": "missing_permissions"}})
+            return httpx2.Response(200, json=VOICES) if voices == 200 else httpx2.Response(voices, json={"detail": {"status": "missing_permissions", "message": "The API key you used is missing the permission voices_read"}})
         if status != 200:
             return httpx2.Response(status, text=body)
         return httpx2.Response(200, content=b"ID3-mp3-bytes", headers={"content-type": "audio/mpeg"})
@@ -69,7 +69,7 @@ def test_a_sentence_goes_out_in_the_chosen_voice_and_comes_back_as_sound_with_it
 def test_a_key_that_is_turned_down_is_not_sent_again_and_other_failures_are_named(monkeypatch):
     monkeypatch.setenv("XI_API_KEY", "key-2")
     monkeypatch.setenv("HOK_VOICE", "v-mine")
-    client, sent = fake(status=401, body='{"detail": {"status": "invalid_api_key"}}', voices=403)
+    client, sent = fake(status=401, body='{"detail": {"status": "invalid_api_key"}}', voices=401)  # as ElevenLabs answers a key made without the right to read voices
     voice = V.Voice(client)
     assert voice.status()["ready"] and voice.status()["voices"] == [] and voice.status()["voice"] == "v-mine"  # no list (a key that may not read voices) is not no voice
     with pytest.raises(V.VoiceError) as e:
@@ -79,6 +79,10 @@ def test_a_key_that_is_turned_down_is_not_sent_again_and_other_failures_are_name
     with pytest.raises(V.VoiceError):
         voice.say("回城")
     assert len(sent) == asked and voice.status()["why"] == "bad-key"
+    denied = V.Voice(fake(status=401, body='{"detail": {"status": "missing_permissions"}}')[0])
+    with pytest.raises(V.VoiceError) as e:
+        denied.say("回城")
+    assert "text_to_speech" in e.value.message and not denied.refused  # the key is good, it was made without this right
     for status, body, error in ((401, "", "auth"), (402, "", "credits"), (400, '{"detail": {"status": "quota_exceeded"}}', "credits"), (429, "", "rate_limit"), (500, "", "voice_error")):
         monkeypatch.setenv("XI_API_KEY", f"key-{status}-{error}")
         with pytest.raises(V.VoiceError) as e:
