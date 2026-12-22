@@ -233,6 +233,46 @@ def sites_on(ref: np.ndarray) -> tuple[Site, ...]:
     return TURNED if icons(TURNED) > icons(SITES) else SITES
 
 
+# Each side has towers of its own look, in the field and on the minimap: two blades of crystal on the blue side, a figure
+# with a ring over its head on the red side (17 x 25 px at SIDE, a bit a pixel, read off the tablet's own minimap).
+# The game paints the player's own towers blue and the enemy's red whichever side he is on, so an icon's colour does not
+# say which side is his; its shape does. (2026-12-22: the camp and one recorded game on the blue side, four on the red.)
+BLADES = 0x40063007B803FE01FF00FF80FFE07FF03FF83FFE1FFF0FFF87FFC3FFE1FFF07FF01FF00FF80FFC07FF0
+FIGURE = 0xC380FFC07FE03FF81FFC0FFC07FE03FF00FF003F001F800FC007E007F803FC01FE00FF007FC03FE01FF00FF807F80000000000000
+ICON = (17, 25)
+SIDE_SURE = (0.25, -0.15)  # single pictures: blue side 0.67 to 0.94, red side -0.55 to -0.12 (three of the four red games at a third less resolution)
+
+
+@lru_cache(maxsize=2)
+def _icon(bits: int) -> np.ndarray:
+    w, h = ICON
+    return np.array([c == "1" for c in f"{bits:0{w * h}b}"], np.float32).reshape(h, w)
+
+
+def own_side(crop: np.ndarray) -> str | None:
+    """Which side the player is on, "blue" or "red", by the shapes of the towers on a SIDE x SIDE minimap; None when it
+    cannot be told. It decides whose minions are whose: their bodies wear their side's colour, their bars the player's
+    view (red for an enemy's), and an unhurt minion shows no bar.
+
+    The first towers of the side lanes are left out (they stand at one of two places, `sites_on`).
+    """
+    rc, (w, h) = chroma(crop), ICON
+
+    def like(a: np.ndarray, shape: np.ndarray) -> float:
+        return max(_ncc(np.roll(a, (dy, dx), (0, 1))[3:-3, 2:-2], shape[3:-3, 2:-2]) for dy in range(-3, 4) for dx in range(-3, 4))
+
+    fits: dict[str, list[float]] = {"ally": [], "enemy": []}
+    for s in SITES:
+        if s.kind == "tower" and s.name not in OUTER_TURNED:
+            a = _cut(rc, round(s.x * SIDE), round(s.y * SIDE) - 1, w // 2, h // 2)
+            if (a > 70).sum() >= 60:  # a tower stands there
+                fits[s.team].append(like(a, _icon(BLADES)) - like(a, _icon(FIGURE)))
+    if not any(fits.values()):
+        return None
+    sure = sum(sign * float(np.median(fits[team])) for team, sign in (("ally", 1), ("enemy", -1)) if fits[team])
+    return "blue" if sure >= SIDE_SURE[0] else "red" if sure <= SIDE_SURE[1] else None
+
+
 def edges(crop: np.ndarray) -> np.ndarray:
     """How sharply the picture changes at each pixel: an icon has edges, the map under it next to none."""
     g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY).astype(np.float32)

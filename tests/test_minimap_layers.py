@@ -101,6 +101,29 @@ def test_the_first_towers_of_the_side_lanes_are_read_where_this_game_draws_them(
     assert L.sites_on(gone) is L.TURNED
 
 
+def _map_seen_from(side, fallen=()):
+    """The map as a player of this side sees it: his towers blue, the enemy's red, each in its own side's shape."""
+    ref = np.full((L.SIDE, L.SIDE, 3), (90, 70, 60), np.uint8)
+    w, h = L.ICON
+    for s in L.SITES:
+        if s.kind != "tower" or s.name in fallen:
+            continue
+        blue_side = (s.team == "ally") == (side == "blue")
+        cy, cx = np.nonzero(L._icon(L.BLADES if blue_side else L.FIGURE) > 0)
+        y, x = cy + round(s.y * L.SIDE) - 1 - h // 2, cx + round(s.x * L.SIDE) - w // 2
+        on = (y >= 0) & (y < L.SIDE) & (x >= 0) & (x < L.SIDE)
+        ref[y[on], x[on]] = (40, 40, 230) if s.team == "enemy" else (230, 140, 20)
+    return ref
+
+
+def test_the_players_side_is_told_by_the_shape_of_the_towers_not_by_their_colour():
+    assert L.own_side(_map_seen_from("blue")) == "blue"
+    assert L.own_side(_map_seen_from("red")) == "red"
+    few = {s.name for s in L.SITES if s.kind == "tower" and s.name not in ("ally_mid_3", "enemy_top_3", "enemy_mid_3")}
+    assert L.own_side(_map_seen_from("red", few)) == "red"  # late in a game three towers are enough
+    assert L.own_side(np.full((L.SIDE, L.SIDE, 3), (90, 70, 60), np.uint8)) is None
+
+
 def test_tower_icon_full_drained_and_gone():
     ref = _map_with_towers()
     icons = L.TowerIcons(ref)

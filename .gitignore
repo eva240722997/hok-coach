@@ -16,6 +16,8 @@ data/kb_backups/
 # a recording being made, and the local voice's reference clips and log
 data/live/
 data/voice/
+# what became of each cast of the aim, one file a hero
+data/aim/logs/
 runs/
 .ruff_cache/
 .DS_Store

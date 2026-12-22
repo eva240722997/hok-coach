@@ -48,6 +48,9 @@ RECORD_FPS = 30
 # What makes it watching only. `control=false`: the server opens no channel that could carry a touch or a key.
 ARGS = ("tunnel_forward=true", "control=false", "audio=false", "power_on=false", "cleanup=false", "send_device_meta=false", "send_dummy_byte=false", "send_frame_meta=true", "log_level=info")
 WATCH_ONLY = ("--no-control", "--no-audio", "--no-window", "--no-power-on")  # the same for a recording made by scrcpy itself
+CONTROL_ARGS = tuple(a.replace("control=false", "control=true") for a in ARGS)  # the same, with the channel a touch goes down
+TOUCH = 2  # INJECT_TOUCH_EVENT: scrcpy's control message, 32 bytes (type, action, pointer id, x, y, w, h, pressure, action button, buttons)
+DOWN, UP, MOVE = 0, 1, 2  # the actions of MotionEvent
 
 
 class ScreenError(Exception):
@@ -96,9 +99,9 @@ def server() -> tuple[Path, str]:
     return jar, version
 
 
-def command(version: str, scid: str, max_size: int = MAX_SIZE, fps: int = FPS, bit_rate: int = BIT_RATE) -> list[str]:
-    """What is run on the device, as arguments of `adb shell`."""
-    return [f"CLASSPATH={ON_DEVICE}", "app_process", "/", "com.genymobile.scrcpy.Server", version, f"scid={scid}", *ARGS, f"max_size={max_size}", f"max_fps={fps}", f"video_bit_rate={bit_rate}"]
+def command(version: str, scid: str, max_size: int = MAX_SIZE, fps: int = FPS, bit_rate: int = BIT_RATE, control: bool = False) -> list[str]:
+    """What is run on the device, as arguments of `adb shell`. `control`: also open the channel a touch goes down."""
+    return [f"CLASSPATH={ON_DEVICE}", "app_process", "/", "com.genymobile.scrcpy.Server", version, f"scid={scid}", *(CONTROL_ARGS if control else ARGS), f"max_size={max_size}", f"max_fps={fps}", f"video_bit_rate={bit_rate}"]
 
 
 def packets(read: Callable[[int], bytes]) -> Iterator[tuple]:
@@ -160,8 +163,12 @@ class Decoder:
 class Screen:
     """One device's screen, being watched. `start()`, then `frame()` for the newest picture, then `stop()`."""
 
-    def __init__(self, serial: str, max_size: int = MAX_SIZE, fps: int = FPS, bit_rate: int = BIT_RATE):
+    def __init__(self, serial: str, max_size: int = MAX_SIZE, fps: int = FPS, bit_rate: int = BIT_RATE, control: bool = False):
         self.serial, self.max_size, self.fps, self.bit_rate = serial, max_size, fps, bit_rate
+        self.control = control  # the channel a touch goes down is open too (hok.live.aim's screen)
+        self._ctl: socket.socket | None = None
+        self._ctl_lock = threading.Lock()
+        self.sent = 0
         self.state = "new"  # new, on, lost (the stream ended by itself), stopped
         self.error = ""
         self.size: tuple[int, int] | None = None
@@ -192,10 +199,10 @@ class Screen:
         if forward.returncode or not forward.stdout.strip().isdigit():
             raise ScreenError("adb", f"adb forward 失败：{forward.stderr.strip()[:200]}")
         self._port = int(forward.stdout.strip())
-        self._proc = subprocess.Popen(["adb", "-s", self.serial, "shell", *command(version, scid, self.max_size, self.fps, self.bit_rate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self._proc = subprocess.Popen(["adb", "-s", self.serial, "shell", *command(version, scid, self.max_size, self.fps, self.bit_rate, self.control)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         threading.Thread(target=self._listen, daemon=True).start()
         try:
-            self._sock, first = self._connect()
+            self._sock, self._ctl, first = self._connect(self.control)
         except ScreenError:
             self.stop()
             raise
@@ -207,22 +214,37 @@ class Screen:
         for line in self._proc.stdout:  # drained, or a full pipe would stop the server
             self.said.append(line.rstrip())
 
-    def _connect(self) -> tuple[socket.socket, bytes]:
-        """The video socket and its first four bytes. adb takes a connection before the server on the device listens, and closes it at once: tried until bytes come."""
+    def _connect(self, control: bool = False) -> tuple[socket.socket, socket.socket | None, bytes]:
+        """The video socket, the control socket when asked for, and the video's first four bytes.
+
+        adb takes a connection before the server on the device listens and closes it at once, so the pair
+        is tried until bytes come. The server takes the sockets in the order it was told to open them: the
+        picture first, the channel a touch goes down second, and it sends no picture until both are in.
+        """
+        time.sleep(0.3)  # the server on the device needs a moment to start listening
         until = time.monotonic() + 10
         while time.monotonic() < until:
             if self._proc.poll() is not None:
                 break
+            s = ctl = None
             try:
                 s = socket.create_connection(("127.0.0.1", self._port), timeout=2)
                 s.settimeout(5)
+                if control:
+                    ctl = socket.create_connection(("127.0.0.1", self._port), timeout=2)
+                    ctl.settimeout(None)
                 first = s.recv(4)
                 if first:
                     s.settimeout(None)
-                    return s, first
-                s.close()
+                    return s, ctl, first
             except OSError:
                 pass
+            for sock in (ctl, s):
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
             time.sleep(0.1)
         raise ScreenError("stream", "设备没有送出画面：" + (" / ".join(self.said)[-300:] or "没有回应"))
 
@@ -278,6 +300,23 @@ class Screen:
                 self._picture = (n, frame.to_ndarray(format="bgr24"))
             return t, n, self._picture[1]
 
+    def touch(self, action: int, x: float, y: float, pressure: int = 0xFFFF) -> None:
+        """One touch on the control channel: x, y in the frames' own pixels (the size `size` reports).
+
+        This is the whole gesture for a tap: `touch(DOWN, …)` then `touch(UP, …)`. Nothing is started on the
+        device for it, so the tablet's own frame rate does not feel it; `adb shell input` starts a Java helper
+        on every call and costs about 150 ms.
+        """
+        if self._ctl is None:
+            raise ScreenError("no-control", "这块屏没有开控制通道（Screen(control=True)）")
+        w, h = self.size or (MAX_SIZE, int(MAX_SIZE * 1200 / 1920))
+        # the fields after the type and the action are in the machine-of-the-other-side's order: big-endian
+        # (the server reads them with java.io.DataInputStream; little-endian came out as 32775x45060 for a 1920x1200 picture)
+        msg = struct.pack(">BBqiiHHHii", TOUCH, action, -1, int(round(x)), int(round(y)), w, h, pressure, 0, 0)
+        with self._ctl_lock:
+            self._ctl.sendall(msg)
+            self.sent += 1
+
     def frame(self) -> tuple[float, np.ndarray] | None:
         """The newest picture: (seconds since the start at which it arrived, BGR). None before the first one."""
         got = self._newest()
@@ -320,12 +359,13 @@ class Screen:
 
     def stop(self) -> None:
         self.state = "stopped" if self.state in ("new", "on") else self.state
-        if self._sock is not None:
-            for close in (lambda: self._sock.shutdown(socket.SHUT_RDWR), self._sock.close):
-                try:
-                    close()
-                except OSError:
-                    pass
+        for holder in (getattr(self, "_ctl", None), self._sock):
+            if holder is not None:
+                for close in (lambda: holder.shutdown(socket.SHUT_RDWR), holder.close):
+                    try:
+                        close()
+                    except OSError:
+                        pass
         if self._proc is not None and self._proc.poll() is None:
             self._proc.terminate()  # the server on the device ends with its socket; this ends adb's side
             try:

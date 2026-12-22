@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自动瞄准 · 测试台</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#0e0e0e;color:#c9c9c9;font:14px/1.6 ui-sans-serif,system-ui,-apple-system,"PingFang SC","Segoe UI",sans-serif}
+main{max-width:1080px;margin:28px auto 60px;padding:0 16px}
+h1{font-size:17px;font-weight:600;color:#eee;margin:0 0 4px}
+p.lead{margin:0 0 18px;color:#7b7b7b;font-size:12.5px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+button{appearance:none;border:1px solid #2e2e2e;background:#171717;color:#ddd;font:inherit;font-size:13px;padding:8px 14px;border-radius:8px;cursor:pointer;transition:background .12s,border-color .12s}
+button:hover{background:#202020;border-color:#3a3a3a}
+button:active{background:#2a2a2a}
+button.primary{border-color:#4a4a4a;color:#fff;background:#1d1d1d}
+button.ghost{color:#9a9a9a}
+button[disabled]{opacity:.45;cursor:default}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px}
+@media (max-width:820px){.wrap{grid-template-columns:1fr}}
+.stage{position:relative;background:#151515;border:1px solid #262626;border-radius:10px;overflow:hidden;min-height:200px}
+.stage img{display:block;width:100%;height:auto}
+.stage .overlay{position:absolute;inset:0;pointer-events:none}
+.stage .mark{position:absolute;transform:translate(-50%,-50%);border:1.5px solid #ff6b6b;border-radius:10px;padding:2px 6px 2px 6px;font:11px/1.2 ui-monospace,Menlo,monospace;color:#ffd9d9;background:#0009;white-space:nowrap}
+.stage .mark.pick{border-color:#fff;color:#fff;background:#000c;box-shadow:0 0 0 2px #fff3}
+.stage .mark small{color:#9a9a9a}
+.stage .anchor{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;border:1.5px solid #6b9bff}
+.stage .stale{position:absolute;left:10px;bottom:8px;font:11px/1 ui-monospace,Menlo,monospace;color:#7b7b7b}
+.panel{background:#121212;border:1px solid #242424;border-radius:10px;padding:14px}
+.panel h2{margin:0 0 8px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#8a8a8a}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font:12px/1.5 ui-monospace,Menlo,monospace;margin-bottom:12px}
+.kv .k{color:#7b7b7b}
+.kv .v{color:#e6e6e6;word-break:break-all}
+.targets{list-style:none;margin:0;padding:0;font:12px/1.6 ui-monospace,Menlo,monospace}
+.targets li{display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-top:1px solid #1f1f1f;color:#bdbdbd}
+.targets li:first-child{border-top:0}
+.targets li.pick{color:#fff}
+.targets li span.w{color:#8a8a8a}
+.note{margin-top:12px;color:#7b7b7b;font-size:12px;line-height:1.6}
+.note b{color:#c9c9c9;font-weight:600}
+#log{margin-top:14px;font:11.5px/1.5 ui-monospace,Menlo,monospace;color:#8a8a8a;max-height:120px;overflow:auto;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<main>
+  <h1>自动瞄准 · 测试台</h1>
+  <p class="lead">先在这台 Mac 上试放，平板上的悬浮球以后调的就是同一个 <code>/cast</code>。画面来自平板实时屏幕；圆圈是教练在小地图上看到的敌人（位置按镜头矩阵猜），白圈是这一枪要打的人。</p>
+  <div class="row">
+    <button class="primary" id="cast">Kill</button>
+    <button id="farm">清兵</button>
+    <button id="dry">只看不打</button>
+    <button id="s3">强制技能三（上 · 远）</button>
+    <button id="s2">强制技能二（下 · 近）</button>
+    <button class="ghost" id="toggle">暂停自动刷新</button>
+  </div>
+  <div class="wrap">
+    <div class="stage" id="stage">
+      <img id="frame" alt="平板实时画面">
+      <div class="overlay" id="overlay"></div>
+      <div class="stale" id="stale"></div>
+    </div>
+    <div class="panel">
+      <h2>这一枪</h2>
+      <div class="kv" id="kv"><span class="k">状态</span><span class="v">还没放</span></div>
+      <h2>小地图上看到的敌人</h2>
+      <ul class="targets" id="targets"><li><span>—</span></li></ul>
+      <div class="note">
+        <b>worth</b>：0 射手 / 1 法师 / 2 刺客（并列，同级看血量）/ 3 战士 / 4 坦克·辅助。<br>
+        <b>距离</b>：主视角路径是屏幕像素（从你脚下到目标），小地图路径是地图单位（0–1 是整张图）。
+      </div>
+      <div id="log"></div>
+    </div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const FRAME_W = 1920, FRAME_H = 1200;
+const TIMEOUT_MS = 20000;  // a cast answers in about a quarter of a second; a stuck adb must not freeze the bench
+const RETRY_MS = 2000;     // how often a server that is not answering is asked again
+let live = true, busy = false, lastFrame = 0, down = false, nextTry = 0;
+
+const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+function log(text) {
+  const el = $("log");
+  el.textContent = (new Date().toLocaleTimeString() + "  " + text + "\n") + el.textContent;
+  const lines = el.textContent.split("\n");
+  if (lines.length > 400) el.textContent = lines.slice(0, 400).join("\n");
+}
+
+function say(text) { $("stale").textContent = text || ""; }
+
+// 一条靶子：主视角给的距离是屏幕像素，小地图给的是地图单位；旧版把伺服读数写在这里，所以不假定形状
+function targetRow(t, d) {
+  if (!t || typeof t !== "object") return "";
+  const dist = num(t.distance), span = num(t.span);
+  const right = dist !== null ? (dist > 20 ? dist.toFixed(0) + " px" : dist.toFixed(3))
+    : span !== null ? span.toFixed(0) + " px" : "—";
+  const pick = t.hero === d.target && d.ok;
+  return '<li class="' + (pick ? "pick" : "") + '"><span>' + (t.hero || "—") +
+    ' <span class="w">· worth ' + (t.worth ?? "—") + "</span></span><span>" + right + "</span></li>";
+}
+
+// "a" is a basic attack, "ult" the ult; the rest are skill numbers.
+const skillName = (d) => (d.skill === "a" ? "普攻" : d.skill === "ult" ? "大招" : "技能 " + d.skill);
+
+// What the game said about a cast: the swords' mark on the enemy is the hit (the camp's dummy loses no health).
+// A basic attack, and a cast at minions or monsters, are told by health that is gone instead.
+function outcomeText(d) {
+  const o = d.outcome;
+  if (!o) return "";
+  if (d.kind === "attack" || d.kind === "wave") return " · " + (o.hit ? "命中" : o.gone ? "目标没了" : "没看到掉血");
+  const also = (o.also || []).map((a) => " · 顺带" + (a.what === "post" ? "木桩" : "敌人") + "（" + (a.sword === "both" ? "双剑" : a.sword === "purple" ? "紫剑" : "红剑") + "）" + (a.hit ? "命中" : "未中")).join("");
+  return " · " + (o.hit ? (o.double ? "命中（双剑）" : "命中（单剑）") : "未中") + also + (o.stale ? " · 上一枪的剑痕还在，这枪不计" : "");
+}
+function planText(d) {
+  if (d.kind === "attack" || d.kind === "wave" || d.skill === "ult") return d.note ? "（" + d.note + "）" : "";
+  const also = (d.also || []).map((a) => "，另一把剑顺带打" + (a.what === "post" ? "木桩" : "敌人")).join("");
+  return (d.kind === "cross" ? "（主目标双剑" : "（主目标单剑") + also + "）" + (d.hint ? " · " + d.hint : "");
+}
+
+// viewOnly: the auto-refresh (a dry look every 0.9 s) redraws the picture and the enemy list but leaves the
+// "这一枪" panel alone, so what a real cast answered stays readable until the next cast.
+function paint(d, frameAt, viewOnly) {
+  if (!d || typeof d !== "object") return;
+  if (!viewOnly && (d.hero || d.why)) {
+    const dist = num(d.distance), bearing = num(d.bearing);
+    const sv = d.servo && Array.isArray(d.servo.seen) && d.servo.seen.length
+      ? "想要 " + d.servo.want + " · 拖 " + d.servo.drag + " · " +
+        d.servo.seen.map((x) => (Array.isArray(x) ? x.join(",") : String(x))).join(" ")
+      : "—";
+    $("kv").innerHTML =
+      '<span class="k">状态</span><span class="v">' + (d.ok ? (d.dry ? "只看不打" : "已放" + outcomeText(d)) : (d.why || "—")) + "</span>" +
+      '<span class="k">自己</span><span class="v">' + (d.hero || "—") + "</span>" +
+      '<span class="k">目标</span><span class="v">' + (d.target || "—") + (d.skill ? "（" + skillName(d) + "）" : "") + "</span>" +
+      '<span class="k">距离</span><span class="v">' + (dist === null ? "—"
+        : dist.toFixed(d.src === "screen" ? 0 : 3) + (d.src === "screen" ? " px" : d.src === "sight"
+          ? " 个射程（" + (d.kind === "cross" ? "在交汇点，双剑" : d.kind === "arc" ? "单剑，手指偏开 " + Math.abs(d.off || 0).toFixed(0) + "°" : d.kind || "") + "）" : " 地图单位")) + "</span>" +
+      '<span class="k">方位</span><span class="v">' + (bearing === null ? "—" : bearing.toFixed(0) + "°（0右 90下）") + "</span>" +
+      '<span class="k">伺服</span><span class="v">' + sv + "</span>";
+  }
+  const targets = Array.isArray(d.targets) ? d.targets : [];
+  $("targets").innerHTML = targets.length
+    ? targets.map((t) => targetRow(t, d)).join("")
+    : "<li><span>没有看到敌人</span></li>";
+  const width = $("stage").getBoundingClientRect().width || FRAME_W;
+  const k = width / FRAME_W;
+  let html = "";
+  if (Array.isArray(d.anchor) && d.anchor.length >= 2) {
+    html += '<div class="anchor" style="left:' + (d.anchor[0] * k) + "px;top:" + (d.anchor[1] * k) + 'px"></div>';
+  }
+  for (const t of targets) {
+    const px = t && t.px;
+    if (!Array.isArray(px) || px.length < 2) continue;
+    const pick = t.hero === d.target && d.ok;
+    html += '<div class="mark' + (pick ? " pick" : "") + '" style="left:' + (px[0] * k) + "px;top:" + (px[1] * k) + 'px">' +
+      (t.hero || "?") + " <small>w" + (t.worth ?? "?") + "</small></div>";
+  }
+  $("overlay").innerHTML = html;
+  if (frameAt) say("画面 " + new Date(frameAt).toLocaleTimeString());
+}
+
+// 一个请求：超时会自己收尾，服务器卡死时 busy 不会永远是真
+async function getJSON(url) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  try {
+    const r = await fetch(url, { cache: "no-store", signal: ctl.signal });
+    const text = await r.text();
+    if (!r.ok) throw new Error("HTTP " + r.status + " " + text.slice(0, 80));
+    try { return JSON.parse(text); } catch (e) { throw new Error("不是 JSON：" + text.slice(0, 80)); }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 掉线只记一次，连上再记一次：日志不会被一秒一条的失败填满
+function reach(ok, detail) {
+  if (ok && down) log("连上了");
+  if (!ok && !down) log("连不上：服务器没有应答，每 2 秒重试（" + detail + "）");
+  down = !ok;
+}
+
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  try {
+    const d = await getJSON("/cast?dry=1&t=" + Date.now());
+    reach(true);
+    const img = new Image();
+    img.id = "frame";
+    img.src = "/api/aim/frame.jpg?t=" + Date.now();
+    await img.decode().catch(() => {});
+    if (img.naturalWidth > 0) {  // a picture that did not arrive keeps the last good one on the stage
+      $("stage").replaceChild(img, $("frame"));
+      lastFrame = Date.now();
+    }
+    paint(d, lastFrame, true);
+  } catch (e) {
+    reach(false, String(e));
+    say("连不上服务器 · " + e);
+  } finally {
+    busy = false;
+  }
+}
+
+async function fire(query, label) {
+  log("→ " + label);
+  try {
+    // a real cast waits for the swords to land (about 3 s), so the answer says whether the game marked him
+    const real = !/dry=1/.test(query);
+    const d = await getJSON("/cast" + (query ? query + "&" : "?") + (real ? "wait=1&" : "") + "t=" + Date.now());
+    reach(true);
+    log("← " + JSON.stringify(d, (k, v) => (k === "targets" ? undefined : v)));
+    try { paint(d, lastFrame); } catch (e) { log("画不出来：" + e); }
+    log(d.ok ? "已放：" + skillName(d) + (d.src === "sight" ? planText(d) : "") + outcomeText(d) + (d.ms && d.ms.total ? "（从按下到抬手 " + Math.round(d.ms.total) + " 毫秒）" : "") : "没放：" + d.why);
+    if (real && d.ok) {
+      const st = await getJSON("/api/aim/stats?t=" + Date.now()).catch(() => null);
+      const m = st && st.heroes && st.heroes[0] && st.heroes[0].marked;
+      if (m && m.casts) log("按剑痕判定：最近 " + m.casts + " 枪中 " + m.hits + "（双剑 " + m.both + "），命中率 " + (100 * m.hit_rate).toFixed(1) + "%");
+    }
+  } catch (e) {
+    reach(false, String(e));
+    log("失败：" + e);
+  }
+}
+
+$("cast").onclick = () => fire("", "Kill");
+$("farm").onclick = () => fire("?skill=farm", "清兵");
+$("dry").onclick = () => fire("?dry=1", "只看不打");
+$("s3").onclick = () => fire("?skill=3", "强制技能三");
+$("s2").onclick = () => fire("?skill=2", "强制技能二");
+$("toggle").onclick = () => {
+  live = !live;
+  $("toggle").textContent = live ? "暂停自动刷新" : "继续自动刷新";
+  if (live) refresh();
+};
+
+setInterval(() => {
+  if (!live || busy || Date.now() < nextTry) return;
+  nextTry = Date.now() + (down ? RETRY_MS : 0);
+  refresh();
+}, 900);
+refresh();
+</script>
+</body>
+</html>
